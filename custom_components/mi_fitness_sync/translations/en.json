@@ -1,0 +1,89 @@
+{
+  "title": "Mi Fitness Weight Sync",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Mi Fitness login",
+        "description": "![logo](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1NiIgaGVpZ2h0PSI1NiIgdmlld0JveD0iMCAwIDEyOCAxMjgiPjxkZWZzPjxsaW5lYXJHcmFkaWVudCBpZD0iZyIgeDE9IjAiIHkxPSIwIiB4Mj0iMSIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2ZmOGEzZCIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2ZmNWUzYSIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxyZWN0IHg9IjgiIHk9IjgiIHdpZHRoPSIxMTIiIGhlaWdodD0iMTEyIiByeD0iMjgiIGZpbGw9InVybCgjZykiLz48Y2lyY2xlIGN4PSI2NCIgY3k9IjU4IiByPSIzNCIgZmlsbD0iI2ZmZiIgb3BhY2l0eT0iMC45NSIvPjxwYXRoIGQ9Ik02NCAzMGEyOCAyOCAwIDAgMSAyOCAyOGgtOGEyMCAyMCAwIDAgMC0yMC0yMHoiIGZpbGw9IiNmZjVlM2EiIG9wYWNpdHk9IjAuMzUiLz48cmVjdCB4PSI2MCIgeT0iNDQiIHdpZHRoPSI4IiBoZWlnaHQ9IjIwIiByeD0iNCIgZmlsbD0iIzMzMyIvPjxjaXJjbGUgY3g9IjY0IiBjeT0iNDQiIHI9IjYiIGZpbGw9IiMzMzMiLz48cmVjdCB4PSIzNiIgeT0iODgiIHdpZHRoPSI1NiIgaGVpZ2h0PSIxMCIgcng9IjUiIGZpbGw9IiNmZmYiIG9wYWNpdHk9IjAuOSIvPjx0ZXh0IHg9IjY0IiB5PSI5NyIgZm9udC1mYW1pbHk9IkFyaWFsLCBzYW5zLXNlcmlmIiBmb250LXNpemU9IjkiIGZvbnQtd2VpZ2h0PSJib2xkIiBmaWxsPSIjZmY1ZTNhIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5NSSBTWU5DPC90ZXh0Pjwvc3ZnPgo=) Sign in with your Xiaomi account (the one used by Mi Fitness / the Mi Wear app).",
+        "data": {
+          "email": "E-mail address",
+          "password": "Password",
+          "region": "Account region"
+        }
+      },
+      "captcha": {
+        "title": "Captcha",
+        "description": "Xiaomi wants you to solve a picture captcha. ![captcha]({captcha_img})",
+        "data": {
+          "captcha_code": "Code from the picture"
+        }
+      },
+      "metrics": {
+        "title": "Optional body values",
+        "description": "Optionally select sensors for additional body values. Their current readings are uploaded together with each weight. Body fat, muscle, water and protein are expected in % (kg sensors are converted automatically); visceral fat is a level, bone mass in kg. All fields can be left empty.",
+        "data": {
+          "fat": "Body fat sensor",
+          "muscle": "Muscle mass sensor",
+          "water": "Body water sensor",
+          "protein": "Protein sensor",
+          "visceral_fat": "Visceral fat sensor",
+          "bone": "Bone mass sensor"
+        }
+      },
+      "otp": {
+        "title": "E-mail verification",
+        "description": "Xiaomi sent a verification code to {email}. Enter it below to trust this device. To request a new code, submit with the field left empty. {error}",
+        "data": {
+          "verification_code": "Verification code"
+        }
+      },
+      "sensor": {
+        "title": "Choose the weight sensor",
+        "description": "Every change of this sensor will be uploaded to Mi Fitness.",
+        "data": {
+          "weight_entity": "Weight sensor",
+          "fat": "Body fat sensor",
+          "muscle": "Muscle mass sensor",
+          "water": "Body water sensor",
+          "protein": "Protein sensor",
+          "visceral_fat": "Visceral fat sensor",
+          "bone": "Bone mass sensor"
+        }
+      }
+    },
+    "error": {
+      "login_failed": "Login failed: {error}",
+      "captcha_wrong": "Wrong captcha code, a new picture was loaded.",
+      "captcha_fetch_failed": "Could not fetch the captcha picture, try again.",
+      "otp_wrong": "Verification failed: {error}",
+      "otp_send_failed": "Could not send the verification e-mail: {error}",
+      "otp_resent": "A new verification code was sent."
+    },
+    "abort": {
+      "already_configured": "This account is already configured."
+    }
+  },
+  "entity": {
+    "button": {
+      "sync_now": {
+        "name": "Sync now"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Mi Fitness Weight Sync",
+        "data": {
+          "weight_entity": "Weight sensor",
+          "fat": "Body fat sensor",
+          "muscle": "Muscle mass sensor",
+          "water": "Body water sensor",
+          "protein": "Protein sensor",
+          "visceral_fat": "Visceral fat sensor",
+          "bone": "Bone mass sensor"
+        }
+      }
+    }
+  }
+}

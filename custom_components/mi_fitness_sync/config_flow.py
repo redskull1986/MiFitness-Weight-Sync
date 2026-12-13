@@ -1,0 +1,272 @@
+"""Config flow: Mi login (with captcha) + weight sensor selection."""
+from __future__ import annotations
+
+import base64
+from typing import Any
+
+import voluptuous as vol
+from homeassistant import config_entries
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
+from homeassistant.core import callback
+from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers import selector
+
+from .const import (
+    CONF_EXTRA_ENTITIES,
+    CONF_REGION,
+    CONF_WEIGHT_ENTITY,
+    DOMAIN,
+    EXTRA_METRICS,
+    REGIONS,
+)
+from .mi_account import MiAuthError, MiFitnessClient, resolve_region
+
+
+def _metrics_schema(current: dict | None = None) -> dict:
+    current = current or {}
+    fields: dict = {}
+    for key in EXTRA_METRICS:
+        if current.get(key):
+            fields[vol.Optional(key, default=current[key])] = selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=["sensor"])
+            )
+        else:
+            fields[vol.Optional(key)] = selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=["sensor"])
+            )
+    return fields
+
+
+def _region_schema(default: str = "de") -> dict:
+    return {
+        vol.Required(CONF_EMAIL): str,
+        vol.Required(CONF_PASSWORD): str,
+        vol.Required(CONF_REGION, default=default): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[
+                    selector.SelectOptionDict(value=r, label=n)
+                    for r, n in [
+                        ("de", "Europe (de)"),
+                        ("sg", "Singapore (sg)"),
+                        ("us", "United States (us)"),
+                        ("cn", "China (cn)"),
+                        ("ru", "Russia (ru)"),
+                        ("i2", "India (i2)"),
+                    ]
+                ],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        ),
+    }
+
+
+def _entity_schema(current: str | None = None) -> dict:
+    sel = selector.EntitySelector(
+        selector.EntitySelectorConfig(domain=["sensor"])
+    )
+    field = vol.Required(CONF_WEIGHT_ENTITY, default=current) if current else vol.Required(CONF_WEIGHT_ENTITY)
+    return {field: sel}
+
+
+class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
+    """Handle the Mi Fitness Weight Sync config flow."""
+
+    VERSION = 1
+
+    def __init__(self) -> None:
+        self._client: MiFitnessClient | None = None
+        self._creds: dict[str, Any] = {}
+        self._form: dict[str, Any] = {}
+        self._region = "sg"
+        self._captcha_url: str | None = None
+        self._pending_login: dict[str, Any] = {}
+        self._weight_entity: str = ""
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+            session = async_get_clientsession(self.hass)
+            client = MiFitnessClient(
+                session,
+                {"deviceId": "", "region": resolve_region(user_input[CONF_REGION])},
+            )
+            try:
+                await client.async_login_password(
+                    user_input[CONF_EMAIL], user_input[CONF_PASSWORD]
+                )
+            except MiAuthError as err:
+                if err.captcha_url:
+                    self._client = client
+                    self._pending_login = user_input
+                    self._captcha_url = err.captcha_url
+                    return await self.async_step_captcha()
+                if err.needs_verification:
+                    self._client = client
+                    self._pending_login = user_input
+                    try:
+                        await client.async_send_otp()
+                    except MiAuthError as send_err:
+                        self._last_error = str(send_err)
+                        errors["base"] = "otp_send_failed"
+                    else:
+                        return await self.async_step_otp()
+                else:
+                    errors["base"] = "login_failed"
+                    self._last_error = str(err)
+            else:
+                self._creds = client.creds
+                self._form = user_input
+                return await self.async_step_sensor()
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema(_region_schema()),
+            errors=errors,
+            description_placeholders={
+                "error": getattr(self, "_last_error", ""),
+            },
+        )
+
+    async def async_step_captcha(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        errors: dict[str, str] = {}
+        assert self._client is not None
+        image_b64 = ""
+        if user_input is not None and user_input.get("captcha_code"):
+            try:
+                await self._client.async_login_with_captcha(user_input["captcha_code"].strip())
+            except MiAuthError as err:
+                if err.captcha_url:
+                    self._captcha_url = err.captcha_url
+                    errors["base"] = "captcha_wrong"
+                else:
+                    errors["base"] = "login_failed"
+                    self._last_error = str(err)
+            else:
+                self._creds = self._client.creds
+                self._form = self._pending_login
+                return await self.async_step_sensor()
+
+        if self._captcha_url:
+            try:
+                image, _ick = await self._client.async_get_captcha_image(self._captcha_url)
+                image_b64 = base64.b64encode(image).decode()
+            except MiAuthError:
+                errors["base"] = errors.get("base") or "captcha_fetch_failed"
+
+        schema = vol.Schema({vol.Required("captcha_code"): str})
+        return self.async_show_form(
+            step_id="captcha",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "error": getattr(self, "_last_error", ""),
+                "captcha_img": f"data:image/jpeg;base64,{image_b64}" if image_b64 else "",
+                "captcha_url": self._captcha_url or "",
+            },
+        )
+
+    async def async_step_otp(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        errors: dict[str, str] = {}
+        assert self._client is not None
+        if user_input is not None:
+            code = (user_input.get("verification_code") or "").strip()
+            if not code:
+                # empty submit = request a fresh code
+                try:
+                    await self._client.async_send_otp()
+                    errors["base"] = "otp_resent"
+                except MiAuthError as err:
+                    errors["base"] = "otp_send_failed"
+                    self._last_error = str(err)
+            else:
+                try:
+                    await self._client.async_verify_otp(code)
+                except MiAuthError as err:
+                    errors["base"] = "otp_wrong"
+                    self._last_error = str(err)
+                else:
+                    self._creds = self._client.creds
+                    self._form = self._pending_login
+                    return await self.async_step_sensor()
+        schema = vol.Schema(
+            {
+                vol.Optional("verification_code", description={"suggested_value": ""}): str,
+            }
+        )
+        return self.async_show_form(
+            step_id="otp",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "error": getattr(self, "_last_error", ""),
+                "email": self._pending_login.get(CONF_EMAIL, ""),
+            },
+        )
+
+    async def async_step_sensor(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            self._weight_entity = user_input[CONF_WEIGHT_ENTITY]
+            return await self.async_step_metrics()
+        return self.async_show_form(
+            step_id="sensor",
+            data_schema=vol.Schema(_entity_schema()),
+            errors=errors,
+        )
+
+    async def async_step_metrics(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Optional body-composition sensors; all fields may be left empty."""
+        if user_input is None:
+            return self.async_show_form(
+                step_id="metrics",
+                data_schema=vol.Schema(_metrics_schema()),
+            )
+        data = {
+            CONF_EMAIL: self._form[CONF_EMAIL],
+            CONF_REGION: resolve_region(self._form[CONF_REGION]),
+            CONF_WEIGHT_ENTITY: self._weight_entity,
+            "credentials": self._creds,
+        }
+        extras = {k: v for k, v in user_input.items() if v}
+        if extras:
+            data[CONF_EXTRA_ENTITIES] = extras
+        return self.async_create_entry(
+            title=f"Mi Fitness ({data[CONF_EMAIL]})", data=data
+        )
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: config_entries.ConfigEntry):
+        return MiFitnessSyncOptionsFlow(config_entry)
+
+
+class MiFitnessSyncOptionsFlow(config_entries.OptionsFlow):
+    """Change the mirrored weight sensor."""
+
+    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
+        self.entry = config_entry
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        if user_input is not None:
+            # keep existing credentials and other data, update entity selection
+            data = dict(self.entry.data)
+            data[CONF_WEIGHT_ENTITY] = user_input[CONF_WEIGHT_ENTITY]
+            extras = {
+                k: v
+                for k, v in user_input.items()
+                if k in EXTRA_METRICS and v
+            }
+            if extras:
+                data[CONF_EXTRA_ENTITIES] = extras
+            else:
+                data.pop(CONF_EXTRA_ENTITIES, None)
+            self.hass.config_entries.async_update_entry(self.entry, data=data)
+            return self.async_create_entry(title="", data={})
+        current = self.entry.data.get(CONF_WEIGHT_ENTITY)
+        schema = {
+            **_entity_schema(current),
+            **_metrics_schema(self.entry.data.get(CONF_EXTRA_ENTITIES)),
+        }
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))

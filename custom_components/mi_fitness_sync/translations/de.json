@@ -1,0 +1,96 @@
+{
+  "title": "Mi Fitness Gewichts-Sync",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Mi Fitness Anmeldung",
+        "description": "![logo](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNmZjhhM2QiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNmZjVlM2EiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cmVjdCB4PSI4IiB5PSI4IiB3aWR0aD0iMTEyIiBoZWlnaHQ9IjExMiIgcng9IjI4IiBmaWxsPSJ1cmwoI2cpIi8+PGNpcmNsZSBjeD0iNjQiIGN5PSI1OCIgcj0iMzQiIGZpbGw9IiNmZmYiIG9wYWNpdHk9IjAuOTUiLz48cGF0aCBkPSJNNjQgMzBhMjggMjggMCAwIDEgMjggMjhoLThhMjAgMjAgMCAwIDAtMjAtMjB6IiBmaWxsPSIjZmY1ZTNhIiBvcGFjaXR5PSIwLjM1Ii8+PHJlY3QgeD0iNjAiIHk9IjQ0IiB3aWR0aD0iOCIgaGVpZ2h0PSIyMCIgcng9IjQiIGZpbGw9IiMzMzMiLz48Y2lyY2xlIGN4PSI2NCIgY3k9IjQ0IiByPSI2IiBmaWxsPSIjMzMzIi8+PHJlY3QgeD0iMzYiIHk9Ijg4IiB3aWR0aD0iNTYiIGhlaWdodD0iMTAiIHJ4PSI1IiBmaWxsPSIjZmZmIiBvcGFjaXR5PSIwLjkiLz48dGV4dCB4PSI2NCIgeT0iOTciIGZvbnQtZmFtaWx5PSJBcmlhbCwgc2Fucy1zZXJpZiIgZm9udC1zaXplPSI5IiBmb250LXdlaWdodD0iYm9sZCIgZmlsbD0iI2ZmNWUzYSIgdGV4dC1hbmNob3I9Im1pZGRsZSI+TUkgU1lOQzwvdGV4dD48L3N2Zz4=) Melde dich mit deinem Xiaomi-Konto an (das Konto, das Mi Fitness bzw. Mi Wear nutzt).",
+        "data": {
+          "email": "E-Mail-Adresse",
+          "password": "Passwort",
+          "region": "Konto-Region"
+        }
+      },
+      "captcha": {
+        "title": "Captcha",
+        "description": "Xiaomi verlangt ein Bild-Captcha. ![captcha]({captcha_img})",
+        "data": {
+          "captcha_code": "Code aus dem Bild"
+        }
+      },
+      "metrics": {
+        "title": "Optionale Körperwerte",
+        "description": "Optional Sensoren für zusätzliche Körperwerte auswählen. Deren aktueller Wert wird bei jedem Gewicht mitgeliefert. Körperfett, Muskeln, Wasser und Protein werden in % erwartet (kg-Sensoren werden automatisch umgerechnet); viszerales Fett ist ein Level, Knochenmasse in kg. Alle Felder können leer bleiben.",
+        "data": {
+          "fat": "Körperfett-Sensor",
+          "muscle": "Muskelmasse-Sensor",
+          "water": "Körperwasser-Sensor",
+          "protein": "Protein-Sensor",
+          "visceral_fat": "Viszerales Fett",
+          "bone": "Knochenmasse-Sensor"
+        }
+      },
+      "otp": {
+        "title": "E-Mail-Verifizierung",
+        "description": "Xiaomi hat einen Verifizierungscode an {email} geschickt. Trage ihn unten ein, um dieses Gerät als vertrauenswürdig zu registrieren. Um einen neuen Code anzufordern, einfach mit leerem Feld absenden. {error}",
+        "data": {
+          "verification_code": "Verifizierungscode"
+        }
+      },
+      "sensor": {
+        "title": "Gewichtssensor auswählen",
+        "description": "Bei jeder Änderung dieses Sensors wird das Gewicht zu Mi Fitness hochgeladen.",
+        "data": {
+          "weight_entity": "Gewichtssensor",
+          "fat": "Körperfett-Sensor",
+          "muscle": "Muskelmasse-Sensor",
+          "water": "Körperwasser-Sensor",
+          "protein": "Protein-Sensor",
+          "visceral_fat": "Viszerales Fett",
+          "bone": "Knochenmasse-Sensor"
+        }
+      }
+    },
+    "error": {
+      "login_failed": "Anmeldung fehlgeschlagen: {error}",
+      "captcha_wrong": "Falscher Captcha-Code, ein neues Bild wurde geladen.",
+      "captcha_fetch_failed": "Captcha-Bild konnte nicht geladen werden, bitte erneut versuchen.",
+      "otp_wrong": "Verifizierung fehlgeschlagen: {error}",
+      "otp_send_failed": "Verifizierungs-E-Mail konnte nicht gesendet werden: {error}",
+      "otp_resent": "Ein neuer Verifizierungscode wurde gesendet."
+    },
+    "abort": {
+      "already_configured": "Dieses Konto ist bereits eingerichtet."
+    }
+  },
+  "entity": {
+    "button": {
+      "sync_now": {
+        "name": "Sync now"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "sync_now": {
+        "name": "Jetzt synchronisieren"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Mi Fitness Gewichts-Sync",
+        "data": {
+          "weight_entity": "Gewichtssensor",
+          "fat": "Körperfett-Sensor",
+          "muscle": "Muskelmasse-Sensor",
+          "water": "Körperwasser-Sensor",
+          "protein": "Protein-Sensor",
+          "visceral_fat": "Viszerales Fett",
+          "bone": "Knochenmasse-Sensor"
+        }
+      }
+    }
+  }
+}

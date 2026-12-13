@@ -1,0 +1,854 @@
+"""Xiaomi (Mi Fitness) account client: login, session refresh, weight upload.
+
+Port of the auth/data protocol used by "Better Mi Fitness Sync"
+(https://github.com/ilyasaftr/better-mi-fitness-sync), miclient module.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import logging
+import json as _json
+import random
+import re
+import secrets
+import time
+from typing import Any
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
+
+import aiohttp
+
+from .const import (
+    ACCOUNT_HOST,
+    AUTH_KEY,
+    REGIONS,
+    SID,
+    STS_CALLBACK,
+    UPLOAD_SID,
+    USER_AGENT,
+)
+
+
+def strip_json_prefix(body: str) -> str:
+    return body.removeprefix("&&&START&&&").strip()
+
+
+def hash_password(password: str) -> str:
+    return hashlib.md5(password.encode()).hexdigest().upper()
+
+
+def generate_device_id() -> str:
+    return "wb_" + secrets.token_hex(16)
+
+
+def resolve_region(code: str | None) -> str:
+    c = (code or "").strip().lower()
+    if c in REGIONS:
+        return c
+    return {
+        "CN": "cn", "IN": "i2", "RU": "ru",
+        "US": "us", "BR": "us", "CA": "us", "MX": "us",
+        "DE": "de", "GB": "de", "FR": "de", "IT": "de", "ES": "de",
+        "NL": "de", "PL": "de", "SE": "de", "NO": "de", "DK": "de",
+        "FI": "de", "AT": "de", "CH": "de", "BE": "de",
+    }.get((code or "").strip().upper(), "sg")
+
+
+def health_host(region: str) -> str:
+    r = resolve_region(region)
+    return "hlth.io.mi.com" if r == "cn" else f"{r}.hlth.io.mi.com"
+
+
+def friendly_login_error(code: int, desc: str) -> str:
+    return {
+        70016: "Incorrect email or password, or too many attempts. Wait a few minutes and try again.",
+        70022: "Login rate-limited by Xiaomi. Wait a few minutes and try again.",
+        81003: "Captcha required - try again.",
+        87001: "Two-factor/captcha challenge - solve the picture and retry.",
+    }.get(code, f"Login failed (code {code}): {desc}")
+
+
+class MiAuthError(Exception):
+    """Login/session error with optional captcha challenge."""
+
+    def __init__(
+        self,
+        message: str,
+        code: int | None = None,
+        captcha_url: str | None = None,
+        needs_verification: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.captcha_url = captcha_url
+        self.needs_verification = needs_verification
+
+
+_LOGGER = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------- RC4/RC4 signing
+def rc4_skip(key: bytes, data: bytes) -> bytes:
+    """RC4 with Xiaomi's 1024-byte keystream skip."""
+    s = list(range(256))
+    j = 0
+    for i in range(256):
+        j = (j + s[i] + key[i % len(key)]) % 256
+        s[i], s[j] = s[j], s[i]
+    out = bytearray()
+    i = j = 0
+    # skip 1024 bytes of keystream
+    for _ in range(1024):
+        i = (i + 1) % 256
+        j = (j + s[i]) % 256
+        s[i], s[j] = s[j], s[i]
+    for b in data:
+        i = (i + 1) % 256
+        j = (j + s[i]) % 256
+        s[i], s[j] = s[j], s[i]
+        out.append(b ^ s[(s[i] + s[j]) % 256])
+    return bytes(out)
+
+
+def rc4_plain(key: bytes, data: bytes) -> bytes:
+    """Standard RC4 without keystream skip (some Mi endpoints use this)."""
+    s = list(range(256))
+    j = 0
+    for i in range(256):
+        j = (j + s[i] + key[i % len(key)]) % 256
+        s[i], s[j] = s[j], s[i]
+    out = bytearray()
+    i = j = 0
+    for b in data:
+        i = (i + 1) % 256
+        j = (j + s[i]) % 256
+        s[i], s[j] = s[j], s[i]
+        out.append(b ^ s[(s[i] + s[j]) % 256])
+    return bytes(out)
+
+
+class MiFitnessClient:
+    """Encrypted Mi health API client with Xiaomi passport session handling."""
+
+    def __init__(self, session: aiohttp.ClientSession, credentials: dict[str, Any]) -> None:
+        self._http = session
+        self.creds: dict[str, Any] = dict(credentials)
+        # per-domain cookie store: {domain_suffix: {name: value}}
+        self._cookies: dict[str, dict[str, str]] = {}
+        self._challenge: dict[str, Any] | None = None
+
+    # ------------------------------------------------------------------ cookies
+    def _seed_device_cookies(self) -> None:
+        dev = self.creds.get("deviceId", "")
+        if not dev:
+            return
+        for dom in ("xiaomi.com", "sts-hlth.io.mi.com"):
+            store = self._cookies.setdefault(dom, {})
+            store.setdefault("deviceId", dev)
+            store.setdefault("PassportDeviceId", dev)
+
+    def _set_cookie_from_header(self, set_cookie: str) -> None:
+        first = set_cookie.split(";", 1)[0].strip()
+        if "=" not in first:
+            return
+        name, _, value = first.partition("=")
+        name = name.strip()
+        value = value.strip().strip('"')
+        lower = set_cookie.lower()
+        if "max-age=0" in lower or value.lower() in ("", "-", "expired", "deleted", "null"):
+            return
+        domain = "xiaomi.com"
+        m = [p.strip().lower() for p in set_cookie.split(";")[1:]]
+        for p in m:
+            if p.startswith("domain="):
+                raw = p.split("=", 1)[1].lstrip(".")
+                domain = raw if raw else domain
+        self._cookies.setdefault(domain, {})[name] = value
+
+    def _cookie_header(self, url: str) -> str:
+        host = urlparse(url).hostname or ""
+        parts: list[str] = []
+        for dom, store in self._cookies.items():
+            if host == dom or host.endswith("." + dom.lstrip(".")):
+                parts.extend(f"{k}={v}" for k, v in store.items())
+        return "; ".join(parts)
+
+    def _cookie(self, domain: str, name: str) -> str:
+        return self._cookies.get(domain, {}).get(name, "")
+
+    # ------------------------------------------------------------------- http
+    async def _get(
+        self, url: str, *, allow_redirects: bool = False, max_redirects: int = 1
+    ) -> tuple[int, str, list[str], str | None]:
+        status, body, setc, location = 0, "", [], None
+        current = url
+        for _ in range(max_redirects + 1):
+            async with self._http.get(
+                current,
+                headers={
+                    "User-Agent": USER_AGENT,
+                    "Cookie": self._cookie_header(current),
+                },
+                allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as resp:
+                status = resp.status
+                body = await resp.text()
+                setc = resp.headers.getall("Set-Cookie", [])
+                for c in setc:
+                    self._set_cookie_from_header(c)
+                location = resp.headers.get("Location")
+            if allow_redirects and location and status in (301, 302, 303, 307, 308):
+                current = urljoin(current, location)
+                continue
+            break
+        return status, body, setc, location
+
+    async def _post_form(
+        self, url: str, form: dict[str, str], extra_headers: dict[str, str] | None = None
+    ) -> tuple[int, str, list[str]]:
+        data = urlencode(form)
+        headers = {
+            "User-Agent": USER_AGENT,
+            "Cookie": self._cookie_header(url),
+            "Content-Type": "application/x-www-form-urlencoded",
+        }
+        if extra_headers:
+            headers.update(extra_headers)
+        async with self._http.post(
+            url,
+            data=data,
+            headers=headers,
+            allow_redirects=False,
+            timeout=aiohttp.ClientTimeout(total=30),
+        ) as resp:
+            return resp.status, await resp.text(), resp.headers.getall("Set-Cookie", [])
+
+    # ------------------------------------------------------------------ login
+    async def async_login_password(
+        self, email: str, password: str, *, capt_code: str = "", capt_ick: str = ""
+    ) -> None:
+        """Full password login. Raises MiAuthError (with captcha_url when needed)."""
+        device_id = self.creds.get("deviceId") or generate_device_id()
+        self.creds["deviceId"] = device_id
+        self._seed_device_cookies()
+
+        # 1. meta login triplet (server-issued, fallback synthesized)
+        status, body, _, _ = await self._get(f"{ACCOUNT_HOST}/pass/serviceLogin?sid={SID}&_json=true")
+        meta = self._parse_meta(body)
+        if meta is None:
+            meta = {"sign": "", "qs": f"?sid={SID}&_json=true", "callback": STS_CALLBACK}
+
+        # remember challenge for captcha retry (same session binding)
+        self._challenge = {
+            "email": email,
+            "password": password,
+            "meta": meta,
+            "deviceId": device_id,
+            "capt_ick": capt_ick,
+        }
+
+        auth = await self._post_service_login_auth2(
+            email, password, meta, capt_code=capt_code
+        )
+        await self._handle_auth_response(auth, device_id)
+
+    def _parse_meta(self, body: str) -> dict[str, str] | None:
+        try:
+            obj = _json.loads(strip_json_prefix(body))
+        except ValueError:
+            return None
+        sign, qs, callback = obj.get("_sign", ""), obj.get("qs", ""), obj.get("callback", "")
+        if sign and qs and callback:
+            return {"sign": sign, "qs": qs, "callback": callback}
+        return None
+
+    async def _post_service_login_auth2(
+        self,
+        email: str,
+        password: str,
+        meta: dict[str, str],
+        *,
+        capt_code: str = "",
+    ) -> dict[str, Any]:
+        form: dict[str, str] = {
+            "sid": SID,
+            "hash": hash_password(password),
+            "callback": meta["callback"],
+            "qs": meta["qs"],
+            "user": email,
+            "_json": "true",
+            "_locale": "en",
+        }
+        if capt_code:
+            form["captCode"] = capt_code
+        if meta["sign"]:
+            form["_sign"] = meta["sign"]
+        status, body, _ = await self._post_form(
+            f"{ACCOUNT_HOST}/pass/serviceLoginAuth2", form
+        )
+        try:
+            return _json.loads(strip_json_prefix(body))
+        except ValueError as err:
+            raise MiAuthError("serviceLoginAuth2 returned non-JSON") from err
+
+    async def _handle_auth_response(self, auth: dict[str, Any], device_id: str) -> None:
+        code = int(auth.get("code", -1))
+        if code != 0:
+            desc = auth.get("desc") or auth.get("description") or ""
+            captcha_path = str(auth.get("captchaUrl") or "")
+            if captcha_path and captcha_path.lower() != "null" and code in (87001, 70016):
+                url = captcha_path if captcha_path.startswith("http") else f"{ACCOUNT_HOST}{captcha_path}"
+                raise MiAuthError(friendly_login_error(code, desc), code=code, captcha_url=url)
+            raise MiAuthError(friendly_login_error(code, desc), code=code)
+
+        security_status = int(auth.get("securityStatus", 0))
+        notification = str(auth.get("notificationUrl") or "")
+        if security_status != 0 or notification:
+            if notification and not notification.startswith("http"):
+                notification = f"{ACCOUNT_HOST}{notification}"
+            if self._challenge is not None:
+                self._challenge["notification"] = notification
+            raise MiAuthError(
+                "Xiaomi requires e-mail verification for this login. "
+                "A verification code has been sent to your e-mail address.",
+                needs_verification=True,
+            )
+
+        await self._exchange_location(auth, device_id)
+
+    async def _exchange_location(self, auth: dict[str, Any], device_id: str) -> None:
+        location = auth.get("location")
+        if not location:
+            raise MiAuthError("Login succeeded but no location URL was returned")
+        if location and not location.startswith("http"):
+            location = f"{ACCOUNT_HOST}{location}"
+        user_id = str(auth.get("userId") or "")
+        ssecurity = str(auth.get("ssecurity") or "")
+        nonce = str(auth.get("nonce") or "")
+        pass_token = str(auth.get("passToken") or "") or self._cookie("xiaomi.com", "passToken")
+        if not pass_token:
+            raise MiAuthError(
+                "Login succeeded but no passToken - the session could not be stored for refresh"
+            )
+        c_user = str(auth.get("cUserId") or auth.get("encryptedUserId") or "") or self._cookie(
+            "xiaomi.com", "cUserId"
+        )
+
+        # ssecurity must be present BEFORE the signed STS call
+        if not ssecurity:
+            ssecurity = await self._harvest_ssecurity(user_id, pass_token)
+        if not ssecurity:
+            raise MiAuthError("Login yielded no ssecurity")
+
+        # Signed STS grant: clientSign = base64(sha1("nonce=<nonce>&<ssecurity>"))
+        service_token = ""
+        region = ""
+        if nonce:
+            sign = base64.b64encode(
+                hashlib.sha1(f"nonce={nonce}&{ssecurity}".encode()).digest()
+            ).decode()
+            sep = "&" if "?" in location else "?"
+            signed_url = f"{location}{sep}clientSign={sign}&_userIdNeedEncrypt=true"
+            service_token, region = await self._follow_collect_service_token(signed_url)
+        if not service_token:
+            service_token, region = await self._follow_collect_service_token(location)
+        if not service_token:
+            raise MiAuthError("STS did not yield a serviceToken")
+
+        p_ur = self._last_p_ur or ""
+        self.creds.update(
+            userId=str(user_id),
+            ssecurity=ssecurity,
+            serviceToken=service_token,
+            passToken=pass_token,
+            deviceId=device_id,
+            region=resolve_region(p_ur or region),
+            cUserId=str(c_user),
+        )
+        self._seed_device_cookies()
+        self._challenge = None
+
+    async def _harvest_ssecurity(self, user_id: str, pass_token: str) -> str:
+        self._seed_device_cookies()
+        store = self._cookies.setdefault("xiaomi.com", {})
+        if user_id:
+            store["userId"] = str(user_id)
+        store["passToken"] = pass_token
+        status, body, _, _ = await self._get(
+            f"{ACCOUNT_HOST}/pass/serviceLogin?sid={SID}&_json=true"
+        )
+        try:
+            obj = _json.loads(strip_json_prefix(body))
+        except ValueError:
+            return ""
+        return str(obj.get("ssecurity") or "")
+
+    async def _follow_collect_service_token(self, url: str) -> tuple[str, str]:
+        """Follow STS redirects manually, collect serviceToken cookie + region hint."""
+        service_token = ""
+        region = ""
+        current = url
+        for _ in range(12):
+            status, body, setc, location = await self._get(current)
+            _LOGGER.debug(
+                "STS follow: %s -> %s, cookies=%s", current[:120], status,
+                [c.split(";", 1)[0].split("=")[0] for c in setc],
+            )
+            for c in setc:
+                if "serviceToken=" in c.split(";", 1)[0] or f"{SID}_serviceToken=" in c:
+                    first = c.split(";", 1)[0]
+                    name, _, value = first.partition("=")
+                    if value.strip():
+                        service_token = value.strip().strip('"')
+            qs = parse_qs(urlparse(current).query)
+            if qs.get("p_ur"):
+                region = qs["p_ur"][0]
+            self._last_p_ur = region
+            if location and status in (301, 302, 303, 307, 308):
+                current = urljoin(current, location)
+                continue
+            break
+        return service_token, region
+
+    _last_p_ur = ""
+
+    # ----------------------------------------------------------------- captcha
+    async def async_get_captcha_image(self, captcha_url: str) -> tuple[bytes, str]:
+        """Download captcha picture. Returns (image_bytes, ick)."""
+        status, body_bytes = 0, b""
+        ick = ""
+        async with self._http.get(
+            captcha_url,
+            headers={"User-Agent": USER_AGENT, "Cookie": self._cookie_header(captcha_url)},
+            timeout=aiohttp.ClientTimeout(total=30),
+        ) as resp:
+            body_bytes = await resp.read()
+            for c in resp.headers.getall("Set-Cookie", []):
+                self._set_cookie_from_header(c)
+                if c.lower().startswith("ick="):
+                    ick = c.split(";", 1)[0].split("=", 1)[1]
+        if not body_bytes:
+            raise MiAuthError("Captcha image download was empty - refresh and try again")
+        if not ick:
+            ick = self._cookie("xiaomi.com", "ick")
+        if not ick:
+            raise MiAuthError("Captcha session expired - refresh and try again")
+        return body_bytes, ick
+
+    async def async_login_with_captcha(self, code: str) -> None:
+        """Retry password login with the solved captcha on the same session."""
+        ch = self._challenge
+        if not ch:
+            raise MiAuthError("No pending login challenge - start a new login")
+        auth = await self._post_service_login_auth2(
+            ch["email"], ch["password"], ch["meta"], capt_code=code
+        )
+        await self._handle_auth_response(auth, ch["deviceId"])
+
+    # --------------------------------------------------------------------- OTP
+    _verify_page_url = ""
+
+    @staticmethod
+    def _parse_context(url: str) -> str:
+        m = re.search(r"[?&]context=([^&]+)", url or "")
+        return m.group(1) if m else ""
+
+    async def _warm_verification_session(self, notification: str) -> None:
+        if not notification:
+            return
+        try:
+            await self._get(notification)
+        except Exception:
+            pass
+        context = self._parse_context(notification)
+        if context:
+            try:
+                await self._get(
+                    f"{ACCOUNT_HOST}/identity/list?sid={SID}&supportedMask=0"
+                    f"&_locale=en_US&context={context}"
+                )
+            except Exception:
+                pass
+        try:
+            await self._get(f"{ACCOUNT_HOST}/identity/auth/verifyEmail?_flag=8&_json=true")
+        except Exception:
+            pass
+        self._verify_page_url = notification.replace(
+            "/identity/authStart", "/identity/verifyEmail"
+        ).replace("/fe/service/identity/authStart", "/fe/service/identity/verifyEmail")
+
+    def _verify_headers(self, notification: str) -> dict[str, str]:
+        return {
+            "Referer": self._verify_page_url or notification,
+            "X-Requested-With": "XMLHttpRequest",
+        }
+
+    async def async_send_otp(self) -> None:
+        """Trigger Xiaomi's verification e-mail."""
+        ch = self._challenge
+        if not ch or not ch.get("notification"):
+            raise MiAuthError("No verification session from Xiaomi - start a new login")
+        notification = ch["notification"]
+        await self._warm_verification_session(notification)
+        status, body, _ = await self._post_form(
+            f"{ACCOUNT_HOST}/identity/auth/sendEmailTicket?_dc={int(time.time() * 1000)}",
+            {"retry": "0", "icode": "", "_json": "true"},
+            extra_headers=self._verify_headers(notification),
+        )
+        try:
+            obj = _json.loads(strip_json_prefix(body))
+        except ValueError as err:
+            raise MiAuthError("sendEmailTicket returned non-JSON") from err
+        code = int(obj.get("code", -1))
+        if code != 0:
+            raise MiAuthError(
+                f"Could not send verification e-mail (code {code}): "
+                f"{obj.get('desc') or obj.get('description') or ''}"
+            )
+
+    async def async_verify_otp(self, code: str) -> None:
+        """Verify the e-mail code, bind the device as trusted and finish login."""
+        ch = self._challenge
+        if not ch:
+            raise MiAuthError("No pending login challenge - start a new login")
+        notification = ch.get("notification", "")
+        await self._warm_verification_session(notification)
+        status, body, setc = await self._post_form(
+            f"{ACCOUNT_HOST}/identity/auth/verifyEmail?_dc={int(time.time() * 1000)}",
+            {"_flag": "8", "ticket": code.strip(), "trust": "true", "_json": "true"},
+            extra_headers=self._verify_headers(notification),
+        )
+        try:
+            obj = _json.loads(strip_json_prefix(body))
+        except ValueError as err:
+            raise MiAuthError("verifyEmail returned non-JSON") from err
+        vcode = int(obj.get("code", -1))
+        if vcode != 0:
+            raise MiAuthError(
+                f"Verification failed (code {vcode}): {obj.get('desc') or obj.get('description') or ''}"
+            )
+
+        # Identity redirects after successful verification
+        location = str(obj.get("location") or "")
+        if location:
+            if not location.startswith("http"):
+                location = f"{ACCOUNT_HOST}{location}"
+            try:
+                await self._follow_collect_service_token(location)
+            except Exception:
+                pass
+        else:
+            context = self._parse_context(notification)
+            if context:
+                try:
+                    await self._get(
+                        f"{ACCOUNT_HOST}/identity/list?sid={SID}&supportedMask=0"
+                        f"&_locale=en_US&context={context}"
+                    )
+                except Exception:
+                    pass
+
+        # Capture step1Token + fresh triplet for device trust binding
+        step1_token = ""
+        for c in setc:
+            if c.lower().startswith("step1token="):
+                step1_token = c.split(";", 1)[0].split("=", 1)[1]
+        meta = ch["meta"]
+        fresh_sign = str(obj.get("_sign") or "")
+        fresh_qs = str(obj.get("qs") or "")
+        fresh_cb = str(obj.get("callback") or "")
+        if fresh_sign and fresh_qs and fresh_cb:
+            meta = {"sign": fresh_sign, "qs": fresh_qs, "callback": fresh_cb}
+        inline_user = str(obj.get("userId") or "")
+        inline_pass = str(obj.get("passToken") or "")
+        if inline_user:
+            self._cookies.setdefault("xiaomi.com", {})["userId"] = inline_user
+        if inline_pass:
+            self._cookies.setdefault("xiaomi.com", {})["passToken"] = inline_pass
+        user_id = inline_user or ch["email"]
+
+        # 1) device trust binding via loginStep2 (APK XMPassport.loginByStep2)
+        if step1_token and meta:
+            try:
+                self._seed_device_cookies()
+                self._cookies.setdefault("xiaomi.com", {})["step1Token"] = step1_token
+                status, body, _ = await self._post_form(
+                    f"{ACCOUNT_HOST}/pass/loginStep2",
+                    {
+                        "user": user_id,
+                        "code": code.strip(),
+                        "_sign": meta["sign"],
+                        "qs": meta["qs"],
+                        "callback": meta["callback"],
+                        "trust": "true",
+                        "sid": SID,
+                        "_json": "true",
+                        "_locale": "en",
+                    },
+                )
+                obj2 = _json.loads(strip_json_prefix(body))
+                if int(obj2.get("code", -1)) == 0:
+                    await self._exchange_location(obj2, ch["deviceId"])
+                    self._challenge = None
+                    return
+            except MiAuthError:
+                raise
+            except Exception:
+                pass
+
+        # 2) fall back to a plain password login on the now-trusted session
+        try:
+            await self.async_login_password(ch["email"], ch["password"])
+            self._challenge = None
+            return
+        except MiAuthError as err:
+            if err.needs_verification:
+                raise MiAuthError(
+                    "The e-mail code was accepted, but Xiaomi still requires verification "
+                    "for this session. Sign in once in the Mi Fitness app, then try again."
+                ) from err
+            raise
+
+    # ----------------------------------------------------------------- refresh
+    async def async_refresh_session(self) -> None:
+        """Renew serviceToken/ssecurity from the stored passToken."""
+        self._seed_device_cookies()
+        user_id = str(self.creds.get("userId") or "")
+        pass_token = str(self.creds.get("passToken") or "")
+        device_id = str(self.creds.get("deviceId") or "")
+        if not pass_token or not user_id or not device_id:
+            raise MiAuthError("No stored passToken - sign in again")
+
+        # passToken login rides on userId+passToken cookies (APK loginByPassToken)
+        store = self._cookies.setdefault("xiaomi.com", {})
+        store["userId"] = user_id
+        store["passToken"] = pass_token
+
+        status, body, setc, _loc0 = await self._get(
+            f"{ACCOUNT_HOST}/pass/serviceLogin?sid={SID}&_json=true"
+            f"&callback={STS_CALLBACK}&d={device_id}"
+        )
+        try:
+            obj = _json.loads(strip_json_prefix(body))
+        except ValueError as err:
+            raise MiAuthError("Session refresh returned non-JSON") from err
+        code = int(obj.get("code", -1))
+        if code not in (0,):
+            if code == 70016:
+                raise MiAuthError("Saved Mi session was rejected - sign in again", code=code)
+            raise MiAuthError(friendly_login_error(code, str(obj.get("desc", ""))), code=code)
+        if int(obj.get("securityStatus", 0)) != 0:
+            raise MiAuthError("Xiaomi requires re-verification to renew the session")
+
+        ssecurity = str(obj.get("ssecurity") or "")
+        location = str(obj.get("location") or "")
+        if location and not location.startswith("http"):
+            location = f"{ACCOUNT_HOST}{location}"
+        nonce = str(obj.get("nonce") or "")
+        new_pass = str(obj.get("passToken") or "") or pass_token
+
+        # ssecurity must be present BEFORE the signed STS call
+        if not ssecurity:
+            ssecurity = await self._harvest_ssecurity(user_id, new_pass)
+        if not ssecurity:
+            raise MiAuthError("Session refresh missing ssecurity")
+
+        # serviceToken may arrive directly on the serviceLogin response
+        service_token = ""
+        for c in setc:
+            first = c.split(";", 1)[0]
+            if "serviceToken=" in first and first.split("=", 1)[1].strip():
+                service_token = first.split("=", 1)[1].strip().strip('"')
+
+        region = ""
+        if location:
+            if ssecurity and nonce:
+                sign = base64.b64encode(
+                    hashlib.sha1(f"nonce={nonce}&{ssecurity}".encode()).digest()
+                ).decode()
+                sep = "&" if "?" in location else "?"
+                service_token, region = await self._follow_collect_service_token(
+                    f"{location}{sep}clientSign={sign}&_userIdNeedEncrypt=true"
+                )
+            if not service_token:
+                service_token, region = await self._follow_collect_service_token(location)
+        if not service_token:
+            _LOGGER.debug(
+                "Mi session refresh: no serviceToken. serviceLogin code=%s, "
+                "location=%s, cookies seen=%s",
+                code,
+                (location or "")[:120],
+                [c.split(";", 1)[0].split("=")[0] for c in setc],
+            )
+            raise MiAuthError("Session refresh did not yield a serviceToken")
+
+        self.creds.update(
+            serviceToken=service_token,
+            ssecurity=ssecurity,
+            passToken=new_pass,
+            region=resolve_region(self._last_p_ur or region or self.creds.get("region")),
+        )
+        self._seed_device_cookies()
+
+    # ------------------------------------------------------------- encrypted API
+    def _build_encrypted_form(self, path: str, plaintext: str) -> dict[str, str]:
+        ssecurity = self.creds["ssecurity"]
+        minutes = int(time.time() / 60) & 0xFFFFFFFF
+        nonce_bytes = secrets.token_bytes(8) + minutes.to_bytes(4, "big")
+        nonce = base64.b64encode(nonce_bytes).decode()
+        signed_nonce = base64.b64encode(
+            hashlib.sha256(
+                base64.b64decode(ssecurity) + base64.b64decode(nonce)
+            ).digest()
+        ).decode()
+        key = base64.b64decode(signed_nonce)
+
+        rc4_hash_plain = base64.b64encode(
+            hashlib.sha1(f"POST&{path}&data={plaintext}&{signed_nonce}".encode()).digest()
+        ).decode()
+        rc4_hash = base64.b64encode(rc4_skip(key, rc4_hash_plain.encode())).decode()
+        data = base64.b64encode(rc4_skip(key, plaintext.encode())).decode()
+        signature = base64.b64encode(
+            hashlib.sha1(
+                f"POST&{path}&data={data}&rc4_hash__={rc4_hash}&{signed_nonce}".encode()
+            ).digest()
+        ).decode()
+        return {
+            "form": {
+                "_nonce": nonce,
+                "data": data,
+                "rc4_hash__": rc4_hash,
+                "signature": signature,
+            },
+            "signed_nonce": signed_nonce,
+        }
+
+    def _decrypt_response(self, signed_nonce: str, body: str) -> str:
+        raw = base64.b64decode(body.strip())
+        return rc4_skip(base64.b64decode(signed_nonce), raw).decode("utf-8", "replace")
+
+    async def _encrypted_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        host = health_host(self.creds.get("region", "sg"))
+        plaintext = _json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+        built = self._build_encrypted_form(path, plaintext)
+        form = built["form"]
+        signed_nonce = built["signed_nonce"]
+        url = f"https://{host}{path}"
+        identity = (
+            f"cUserId={self.creds.get('cUserId')}"
+            if self.creds.get("cUserId")
+            else f"userId={self.creds.get('userId')}"
+        )
+        cookie = "; ".join(
+            [
+                f"serviceToken={self.creds.get('serviceToken')}",
+                identity,
+                f"PassportDeviceId={self.creds.get('deviceId')}",
+                "locale=en",
+                f"auth_key={AUTH_KEY}",
+            ]
+        )
+        async with self._http.post(
+            url,
+            data=urlencode(form),
+            headers={
+                "User-Agent": USER_AGENT,
+                "Cookie": cookie,
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            timeout=aiohttp.ClientTimeout(total=30),
+        ) as resp:
+            status = resp.status
+            body = await resp.text()
+        if status in (401, 403):
+            raise MiAuthError("Mi cloud rejected the session (expired)")
+        if status == 429:
+            raise MiAuthError("Mi cloud rate limit (HTTP 429)")
+        if status < 200 or status > 299:
+            raise MiAuthError(f"Mi cloud HTTP {status}: {body[:160]}")
+        # Response decryption: try RC4 with skip (app variant), then without,
+        # then accept a plain-JSON body.
+        sn_key = base64.b64decode(signed_nonce)
+        raw = None
+        try:
+            raw = base64.b64decode(body.strip())
+        except Exception:
+            raw = None
+        obj = None
+        if raw is not None:
+            for fn in (rc4_skip, rc4_plain):
+                try:
+                    text = fn(sn_key, raw).decode("utf-8", "replace")
+                    obj = _json.loads(text)
+                    break
+                except Exception:
+                    obj = None
+        if obj is None:
+            try:
+                obj = _json.loads(body)
+                _LOGGER.debug(
+                    "Mi response was not RC4-encrypted (body starts with): %s", body[:200]
+                )
+            except ValueError:
+                _LOGGER.debug(
+                    "Undecryptable Mi response (body starts with): %s", body[:200]
+                )
+                if body.startswith("<") or "login" in body.lower():
+                    raise MiAuthError("Session may be expired (undecryptable response)")
+                raise MiAuthError("Failed to decrypt Mi response")
+        code = obj.get("code", 0)
+        try:
+            code = int(code)
+        except (TypeError, ValueError):
+            code = 0
+        if code not in (0,):
+            raise MiAuthError(f"Mi cloud business error (code {code}): {obj.get('message', '')}")
+        return obj
+
+    # ------------------------------------------------------------------ public API
+    async def async_verify(self) -> None:
+        """Validate the session with a cheap authenticated call."""
+        await self._encrypted_post(
+            "/app/v1/data/get_latest_fitness_data",
+            {"params": [{"key": "weight", "limit": 1}]},
+        )
+
+    async def async_upload_weight(
+        self,
+        weight_kg: float,
+        timestamp: int,
+        tz_units: int,
+        zone_offset: int,
+        extras: dict[str, float] | None = None,
+    ) -> bool:
+        """Upload one weight measurement, mirroring the app's Health Connect sync.
+
+        `extras` may contain optional body-composition values using the Mi
+        value-JSON keys (body_fat_rate, muscle_rate, water_rate, protein_rate,
+        visceral_fat, bone_mass).
+        """
+        value_obj: dict[str, Any] = {
+            "weight": weight_kg,
+            "time": timestamp,
+            "timezone": tz_units,
+        }
+        for key, val in (extras or {}).items():
+            value_obj[key] = val
+        value = _json.dumps(value_obj, separators=(",", ":"))
+        payload = {
+            "phone_id": self.creds.get("deviceId") or "xiaomiwear_app_manually",
+            "data_list": [
+                {
+                    "sid": UPLOAD_SID,
+                    "key": "weight",
+                    "time": timestamp,
+                    "value": value,
+                    "zone_offset": zone_offset,
+                    "zone_name": "",
+                }
+            ],
+        }
+        await self._encrypted_post("/app/v1/data/up_fitness_data", payload)
+        return True
