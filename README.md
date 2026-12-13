@@ -67,6 +67,11 @@ Messungen.
 - Bei Login-Problemen (Captcha/OTP) den Vorgang einfach erneut starten; der
   Account sollte idealerweise schon in der Mi-Fitness-App eingerichtet sein.
 
+## KI Nutzung
+
+Diese Integration ist vollständig mit KI Hilfe erstellt worden.
+Die Nutzung passiert auf eigene Gefahr (mögliche Kontosperrungen etc.)
+
 ## Credits & Quellen
 
 Das Protokoll basiert auf den Reverse-Engineering-Ergebnissen dieser Projekte:
@@ -76,4 +81,4 @@ Das Protokoll basiert auf den Reverse-Engineering-Ergebnissen dieser Projekte:
 
 ## Lizenz
 
-[MIT](LICENSE) — Stephan Werner
+[MIT](LICENSE) — redskull1986
