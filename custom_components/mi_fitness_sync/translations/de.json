@@ -51,6 +51,15 @@
         }
       }
     },
+      "reauth_confirm": 
+            "title": "Erneut anmelden",
+            "description": "Die Mi-Fitness-Sitzung ist abgelaufen. Melde dich für {email} erneut an, um die Integration weiter zu nutzen. {error}",
+            "data": {
+                    "email": "E-Mail-Adresse",
+                    "password": "Passwort"
+            }
+    ,
+    },
     "error": {
       "login_failed": "Anmeldung fehlgeschlagen: {error}",
       "captcha_wrong": "Falscher Captcha-Code, ein neues Bild wurde geladen.",
@@ -60,7 +69,9 @@
       "otp_resent": "Ein neuer Verifizierungscode wurde gesendet."
     },
     "abort": {
-      "already_configured": "Dieses Konto ist bereits eingerichtet."
+      "reauth_entry_gone": "Der zugehörige Eintrag existiert nicht mehr.",
+    "reauth_successful": "Die Anmeldung war erfolgreich, die Sitzung wurde erneuert.",
+    "already_configured": "Dieses Konto ist bereits eingerichtet."
     }
   },
   "entity": {
