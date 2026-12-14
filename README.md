@@ -21,7 +21,7 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
   | Wasser (`water`)     | % (autom. Umrechnung) | `water_rate` |
   | Protein (`protein`)  | % (autom. Umrechnung) | `protein_rate` |
   | Viszerales Fett      | Level (direkt)    | `visceral_fat`   |
-  | Knochenmasse (`bone`)| kg (direkt)       | `bone_mass`      |
+  | Knochenmasse (`bone`)| kg (andere Masseneinheiten werden automatisch umgerechnet) | `bone_mass` |
 
 - **„Jetzt synchronisieren“-Button:** Synchronisiert den letzten Wert sofort,
   ohne Debounce.
@@ -30,6 +30,20 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
 - **Konfigurierbar per UI:** Login (E-Mail/Passwort/Region, Captcha + E-Mail-OTP)
   und Sensorauswahl erfolgen komplett über den Config-Flow; Änderungen an den
   Optionen laden die Integration automatisch neu.
+
+## Einheiten
+
+- **Gewichtssensor:** Die Einheit wird automatisch aus dem Attribut
+  `unit_of_measurement` des Sensors gelesen und nach kg umgerechnet.
+  Unterstützt werden **kg, g, lb/lbs, st (Stone) und oz**. Über die Optionen der
+  Integration lässt sich die Einheit auch manuell festlegen (Standard: *auto*),
+  falls der Sensor keine oder eine falsche Einheit meldet.
+- **Körperfett, Muskel, Wasser, Protein:** Werden in **%** erwartet. Meldet der
+  Sensor eine Masseneinheit (kg/g/lb/lbs/st/oz), wird der Wert automatisch in
+  Prozent des Gewichts umgerechnet.
+- **Knochenmasse:** Wird in **kg** erwartet; andere Masseneinheiten werden
+  automatisch umgerechnet.
+- **Viszerales Fett:** Ein Level-Wert, keine Umrechnung.
 
 ## Installation
 
