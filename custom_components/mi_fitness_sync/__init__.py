@@ -79,6 +79,11 @@ class WeightSyncController:
                 await self.client.async_refresh_session()
                 await self.client.async_verify()
             except MiAuthError as err:
+                # expired session: start the UI reauth flow so the user can
+                # sign in again without removing and re-adding the integration
+                self.hass.async_create_task(
+                    self.entry.async_start_reauth(self.hass)
+                )
                 raise ConfigEntryNotReady(
                     f"Mi Fitness session invalid, please re-authenticate: {err}"
                 ) from err
@@ -252,8 +257,14 @@ class WeightSyncController:
                             "Mi session refresh failed, please re-authenticate: %s",
                             refresh_err,
                         )
+                        self.hass.async_create_task(
+                            self.entry.async_start_reauth(self.hass)
+                        )
                         return
                 _LOGGER.error("Could not upload weight to Mi Fitness: %s", err)
+                self.hass.async_create_task(
+                    self.entry.async_start_reauth(self.hass)
+                )
                 return
             except asyncio.CancelledError:
                 raise
