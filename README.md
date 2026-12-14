@@ -31,6 +31,12 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
   und Sensorauswahl erfolgen komplett über den Config-Flow; Änderungen an den
   Optionen laden die Integration automatisch neu.
 
+## Anforderungen
+
+- Home Assistant **2024.11 oder neuer** (die Integration nutzt die seit 2024.11
+  eingebaute `config_entry`-Property des Options-Flows)
+- Ein HACS-fähiges Setup für die Installation (siehe unten)
+
 ## Einheiten
 
 - **Gewichtssensor:** Die Einheit wird automatisch aus dem Attribut
