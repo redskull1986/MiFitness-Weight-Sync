@@ -725,10 +725,6 @@ class MiFitnessClient:
             "signed_nonce": signed_nonce,
         }
 
-    def _decrypt_response(self, signed_nonce: str, body: str) -> str:
-        raw = base64.b64decode(body.strip())
-        return rc4_skip(base64.b64decode(signed_nonce), raw).decode("utf-8", "replace")
-
     async def _encrypted_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         host = health_host(self.creds.get("region", "sg"))
         plaintext = _json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
