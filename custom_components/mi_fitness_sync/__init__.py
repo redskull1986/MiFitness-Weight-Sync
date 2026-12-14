@@ -38,10 +38,13 @@ except ImportError:
 from .const import (
     CONF_EXTRA_ENTITIES,
     CONF_WEIGHT_ENTITY,
+    CONF_WEIGHT_UNIT,
     DOMAIN,
     EXTRA_METRICS,
+    MASS_UNITS,
     RATE_METRICS,
     UPLOAD_DELAY_SECONDS,
+    to_kg,
 )
 from .mi_account import MiAuthError, MiFitnessClient
 
@@ -50,21 +53,6 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [Platform.BUTTON]
 
 RETRY_DELAY = 30
-_UNIT_TO_KG = {
-    "kg": 1.0,
-    "g": 0.001,
-    "lb": 0.45359237,
-    "lbs": 0.45359237,
-    "st": 6.35029318,
-    "oz": 0.028349523125,
-}
-
-
-def _to_kg(value: float, unit: str | None) -> float:
-    factor = _UNIT_TO_KG.get((unit or "kg").strip().lower(), 1.0)
-    return value * factor
-
-
 class WeightSyncController:
     """Listens for weight sensor changes and uploads them to Mi Fitness."""
 
@@ -152,16 +140,19 @@ class WeightSyncController:
             self._baseline = None
             return
 
+        unit = new_state.attributes.get("unit_of_measurement")
+        override = self.entry.data.get(CONF_WEIGHT_UNIT)
+        if override and override != "auto":
+            unit = override
+        kg = round(to_kg(value, unit), 2)
+
         now = time.monotonic()
         if (
             self._last_value is not None
-            and abs(value - self._last_value) < 0.001
+            and abs(kg - self._last_value) < 0.01
             and now - self._last_time < 60
         ):
             return
-
-        unit = new_state.attributes.get("unit_of_measurement")
-        kg = round(_to_kg(value, unit), 2)
 
         # debounce: wait UPLOAD_DELAY_SECONDS before uploading so that
         # quickly following updates (e.g. scale stabilization) are merged
@@ -200,7 +191,10 @@ class WeightSyncController:
             _LOGGER.warning("Manual sync: %s value must be positive", entity)
             return
         unit = state.attributes.get("unit_of_measurement")
-        kg = round(_to_kg(value, unit), 2)
+        override = self.entry.data.get(CONF_WEIGHT_UNIT)
+        if override and override != "auto":
+            unit = override
+        kg = round(to_kg(value, unit), 2)
         when = state.last_changed or dt_util.utcnow()
         # cancel any pending debounced upload, we sync right now
         if self._debounce_cancel:
@@ -236,17 +230,13 @@ class WeightSyncController:
                 continue
             # Mi's *_rate keys expect PERCENTAGES (Mi derives the kg display
             # from weight itself). Convert mass-based sensor readings to %.
-            if key in RATE_METRICS and (unit or "").strip().lower() in (
-                "kg",
-                "g",
-                "lb",
-                "lbs",
-                "st",
-                "oz",
-            ):
-                mass_kg = _to_kg(value, unit)
+            is_mass_unit = (unit or "").strip().lower() in MASS_UNITS
+            if key in RATE_METRICS and is_mass_unit:
                 if kg > 0:
-                    value = round(mass_kg / kg * 100, 1)
+                    value = round(to_kg(value, unit) / kg * 100, 1)
+            elif is_mass_unit:
+                # absolute mass metric (e.g. bone mass): Mi expects kg
+                value = round(to_kg(value, unit), 2)
             extras[EXTRA_METRICS[key]] = value
         for attempt in (0, 1):
             try:

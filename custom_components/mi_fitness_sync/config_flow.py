@@ -15,8 +15,10 @@ from .const import (
     CONF_EXTRA_ENTITIES,
     CONF_REGION,
     CONF_WEIGHT_ENTITY,
+    CONF_WEIGHT_UNIT,
     DOMAIN,
     EXTRA_METRICS,
+    MASS_UNITS,
     REGIONS,
 )
 from .mi_account import MiAuthError, MiFitnessClient, resolve_region
@@ -35,6 +37,21 @@ def _metrics_schema(current: dict | None = None) -> dict:
                 selector.EntitySelectorConfig(domain=["sensor"])
             )
     return fields
+
+
+def _weight_unit_schema(current: str | None = None) -> dict:
+    options = [selector.SelectOptionDict(value="auto", label="auto")]
+    options += [selector.SelectOptionDict(value=u, label=u) for u in MASS_UNITS]
+    field = vol.Optional(CONF_WEIGHT_UNIT, description={"suggested_value": current or "auto"})
+    return {
+        field: selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=options,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                custom_value=False,
+            )
+        )
+    }
 
 
 def _region_schema(default: str = "de") -> dict:
@@ -253,6 +270,7 @@ class MiFitnessSyncOptionsFlow(config_entries.OptionsFlow):
             # keep existing credentials and other data, update entity selection
             data = dict(self.entry.data)
             data[CONF_WEIGHT_ENTITY] = user_input[CONF_WEIGHT_ENTITY]
+            data[CONF_WEIGHT_UNIT] = user_input.get(CONF_WEIGHT_UNIT, "auto")
             extras = {
                 k: v
                 for k, v in user_input.items()
@@ -267,6 +285,7 @@ class MiFitnessSyncOptionsFlow(config_entries.OptionsFlow):
         current = self.entry.data.get(CONF_WEIGHT_ENTITY)
         schema = {
             **_entity_schema(current),
+            **_weight_unit_schema(self.entry.data.get(CONF_WEIGHT_UNIT)),
             **_metrics_schema(self.entry.data.get(CONF_EXTRA_ENTITIES)),
         }
         return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))

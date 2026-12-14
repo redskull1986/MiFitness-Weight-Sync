@@ -75,6 +75,7 @@
       "init": {
         "title": "Mi Fitness Weight Sync",
         "data": {
+          "weight_unit": "Weight unit (auto = take from sensor)",
           "weight_entity": "Weight sensor",
           "fat": "Body fat sensor",
           "muscle": "Muscle mass sensor",
