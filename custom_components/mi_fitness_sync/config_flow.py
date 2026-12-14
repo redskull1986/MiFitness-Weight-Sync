@@ -154,7 +154,18 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             try:
                 await self._client.async_login_with_captcha(user_input["captcha_code"].strip())
             except MiAuthError as err:
-                if err.captcha_url:
+                if err.needs_verification:
+                    # captcha was solved, but Xiaomi additionally demands
+                    # e-mail verification: request the OTP and hand over to
+                    # the OTP step (same handling as in async_step_user)
+                    try:
+                        await self._client.async_send_otp()
+                    except MiAuthError as send_err:
+                        self._last_error = str(send_err)
+                        errors["base"] = "otp_send_failed"
+                    else:
+                        return await self.async_step_otp()
+                elif err.captcha_url:
                     self._captcha_url = err.captcha_url
                     errors["base"] = "captcha_wrong"
                 else:
