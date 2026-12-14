@@ -266,19 +266,16 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: config_entries.ConfigEntry):
-        return MiFitnessSyncOptionsFlow(config_entry)
+        return MiFitnessSyncOptionsFlow()
 
 
 class MiFitnessSyncOptionsFlow(config_entries.OptionsFlow):
     """Change the mirrored weight sensor."""
 
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self.entry = config_entry
-
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         if user_input is not None:
             # keep existing credentials and other data, update entity selection
-            data = dict(self.entry.data)
+            data = dict(self.config_entry.data)
             data[CONF_WEIGHT_ENTITY] = user_input[CONF_WEIGHT_ENTITY]
             data[CONF_WEIGHT_UNIT] = user_input.get(CONF_WEIGHT_UNIT, "auto")
             extras = {
@@ -290,12 +287,12 @@ class MiFitnessSyncOptionsFlow(config_entries.OptionsFlow):
                 data[CONF_EXTRA_ENTITIES] = extras
             else:
                 data.pop(CONF_EXTRA_ENTITIES, None)
-            self.hass.config_entries.async_update_entry(self.entry, data=data)
+            self.hass.config_entries.async_update_entry(self.config_entry, data=data)
             return self.async_create_entry(title="", data={})
-        current = self.entry.data.get(CONF_WEIGHT_ENTITY)
+        current = self.config_entry.data.get(CONF_WEIGHT_ENTITY)
         schema = {
             **_entity_schema(current),
-            **_weight_unit_schema(self.entry.data.get(CONF_WEIGHT_UNIT)),
-            **_metrics_schema(self.entry.data.get(CONF_EXTRA_ENTITIES)),
+            **_weight_unit_schema(self.config_entry.data.get(CONF_WEIGHT_UNIT)),
+            **_metrics_schema(self.config_entry.data.get(CONF_EXTRA_ENTITIES)),
         }
         return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))
