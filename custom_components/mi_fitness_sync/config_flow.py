@@ -94,7 +94,6 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         self._client: MiFitnessClient | None = None
         self._creds: dict[str, Any] = {}
         self._form: dict[str, Any] = {}
-        self._region = "sg"
         self._captcha_url: str | None = None
         self._pending_login: dict[str, Any] = {}
         self._weight_entity: str = ""
