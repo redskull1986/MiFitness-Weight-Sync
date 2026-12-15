@@ -65,7 +65,7 @@ class WeightSyncController:
         self._unsub = None
         self._task: asyncio.Task | None = None
         self._debounce_cancel = None
-        self._pending: tuple[float, datetime] | None = None
+        self._pending: tuple[float, datetime, float, str | None] | None = None
         self._last_value: float | None = None
         self._last_time = 0.0
         self._extra_entities: dict[str, str] = entry.data.get(CONF_EXTRA_ENTITIES, {})
@@ -161,7 +161,7 @@ class WeightSyncController:
 
         # debounce: wait UPLOAD_DELAY_SECONDS before uploading so that
         # quickly following updates (e.g. scale stabilization) are merged
-        self._pending = (kg, when)
+        self._pending = (kg, when, value, unit)
         if self._debounce_cancel:
             self._debounce_cancel()
             self._debounce_cancel = None
@@ -174,11 +174,13 @@ class WeightSyncController:
         self._debounce_cancel = None
         if self._pending is None:
             return
-        kg, when = self._pending
+        kg, when, raw_value, raw_unit = self._pending
         self._pending = None
         if self._task and not self._task.done():
             self._task.cancel()
-        self._task = self.hass.async_create_task(self._async_upload(kg, when))
+        self._task = self.hass.async_create_task(
+            self._async_upload(kg, when, raw_value, raw_unit)
+        )
 
     async def async_manual_sync(self) -> None:
         """Manually upload the current weight (used by the sync button)."""
@@ -201,13 +203,16 @@ class WeightSyncController:
             unit = override
         kg = round(to_kg(value, unit), 2)
         when = state.last_changed or dt_util.utcnow()
+        raw_value, raw_unit = value, unit
         # cancel any pending debounced upload, we sync right now
         if self._debounce_cancel:
             self._debounce_cancel()
             self._debounce_cancel = None
         if self._task and not self._task.done():
             self._task.cancel()
-        self._task = self.hass.async_create_task(self._async_upload(kg, when))
+        self._task = self.hass.async_create_task(
+            self._async_upload(kg, when, raw_value, raw_unit)
+        )
 
     def _async_collect_extras(self) -> dict[str, tuple[float, str | None]]:
         """Read current values of the optional body-composition sensors."""
@@ -224,24 +229,38 @@ class WeightSyncController:
                 extras[key] = (value, state.attributes.get("unit_of_measurement"))
         return extras
 
-    async def _async_upload(self, kg: float, when: datetime) -> None:
+    async def _async_upload(
+        self,
+        kg: float,
+        when: datetime,
+        raw_weight: float | None = None,
+        raw_unit: str | None = None,
+    ) -> None:
         tz_offset = int(when.utcoffset().total_seconds()) if when.utcoffset() else 0
         tz_units = int(tz_offset / 900)
         ts = int(when.timestamp())
         raw_extras = self._async_collect_extras()
         extras: dict[str, float] = {}
+        detail: list[str] = []
         for key, (value, unit) in raw_extras.items():
             if key not in EXTRA_METRICS:
                 continue
             # Mi's *_rate keys expect PERCENTAGES (Mi derives the kg display
             # from weight itself). Convert mass-based sensor readings to %.
             is_mass_unit = (unit or "").strip().lower() in MASS_UNITS
+            original = value
             if key in RATE_METRICS and is_mass_unit:
                 if kg > 0:
                     value = round(to_kg(value, unit) / kg * 100, 1)
+                    detail.append(f"{key}: {original}{unit or ''} -> {value}% (auto)")
+                else:
+                    detail.append(f"{key}: {original}{unit or ''} -> {value} (no weight)")
             elif is_mass_unit:
                 # absolute mass metric (e.g. bone mass): Mi expects kg
                 value = round(to_kg(value, unit), 2)
+                detail.append(f"{key}: {original}{unit or ''} -> {value} kg (auto)")
+            else:
+                detail.append(f"{key}: {value}{unit or ''} (as-is)")
             extras[EXTRA_METRICS[key]] = value
         for attempt in (0, 1):
             try:
@@ -274,6 +293,16 @@ class WeightSyncController:
             self._last_value = kg
             self._last_time = time.monotonic()
             _LOGGER.debug("Uploaded weight %.2f kg (+%d extras) to Mi Fitness", kg, len(extras))
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                weight_info = "n/a"
+                if raw_weight is not None:
+                    weight_info = f"{raw_weight}{raw_unit or ''} -> {kg} kg (auto)"
+                _LOGGER.debug(
+                    "Mi upload details: time=%s, weight=%s, extras: %s",
+                    when.isoformat(),
+                    weight_info,
+                    "; ".join(detail) if detail else "none",
+                )
             return
 
 
