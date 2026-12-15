@@ -28,6 +28,7 @@ from .const import (
     DOMAIN,
     EXTRA_METRICS,
     MASS_UNITS,
+    METRIC_BOUNDS,
     RATE_METRICS,
     UPLOAD_DELAY_SECONDS,
     to_kg,
@@ -244,6 +245,18 @@ class WeightSyncController:
                 detail.append(f"{key}: {original}{unit or ''} -> {value} kg (auto)")
             else:
                 detail.append(f"{key}: {value}{unit or ''} (as-is)")
+            lo, hi = METRIC_BOUNDS.get(key, (0.0, float("inf")))
+            if not (lo <= value <= hi):
+                _LOGGER.debug(
+                    "Skipping implausible %s reading %s%s (allowed %.0f-%.0f)",
+                    key,
+                    original,
+                    unit or '',
+                    lo,
+                    hi,
+                )
+                detail.append(f"{key}: {original}{unit or ''} -> SKIPPED (out of range {lo}-{hi})")
+                continue
             extras[EXTRA_METRICS[key]] = value
         for attempt in (0, 1):
             try:
