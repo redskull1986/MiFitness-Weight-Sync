@@ -12,7 +12,7 @@ from homeassistant.const import Platform
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
@@ -79,12 +79,10 @@ class WeightSyncController:
                 await self.client.async_refresh_session()
                 await self.client.async_verify()
             except MiAuthError as err:
-                # expired session: start the UI reauth flow so the user can
-                # sign in again without removing and re-adding the integration
-                self.hass.async_create_task(
-                    self.entry.async_start_reauth(self.hass)
-                )
-                raise ConfigEntryNotReady(
+                # HA puts the entry in an error state and starts the reauth
+                # flow itself; unlike ConfigEntryNotReady there are no
+                # periodic setup retries while the user solves captcha/OTP
+                raise ConfigEntryAuthFailed(
                     f"Mi Fitness session invalid, please re-authenticate: {err}"
                 ) from err
 
