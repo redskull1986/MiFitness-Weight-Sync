@@ -15,8 +15,10 @@ from .const import (
     CONF_EXTRA_ENTITIES,
     CONF_REGION,
     CONF_WEIGHT_ENTITY,
+    CONF_WEIGHT_UNIT,
     DOMAIN,
     EXTRA_METRICS,
+    MASS_UNITS,
     REGIONS,
 )
 from .mi_account import MiAuthError, MiFitnessClient, resolve_region
@@ -35,6 +37,21 @@ def _metrics_schema(current: dict | None = None) -> dict:
                 selector.EntitySelectorConfig(domain=["sensor"])
             )
     return fields
+
+
+def _weight_unit_schema(current: str | None = None) -> dict:
+    options = [selector.SelectOptionDict(value="auto", label="auto")]
+    options += [selector.SelectOptionDict(value=u, label=u) for u in MASS_UNITS]
+    field = vol.Optional(CONF_WEIGHT_UNIT, description={"suggested_value": current or "auto"})
+    return {
+        field: selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=options,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                custom_value=False,
+            )
+        )
+    }
 
 
 def _region_schema(default: str = "de") -> dict:
@@ -77,10 +94,10 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         self._client: MiFitnessClient | None = None
         self._creds: dict[str, Any] = {}
         self._form: dict[str, Any] = {}
-        self._region = "sg"
         self._captcha_url: str | None = None
         self._pending_login: dict[str, Any] = {}
         self._weight_entity: str = ""
+        self._reauth_entry: config_entries.ConfigEntry | None = None
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         errors: dict[str, str] = {}
@@ -118,7 +135,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             else:
                 self._creds = client.creds
                 self._form = user_input
-                return await self.async_step_sensor()
+                return await self._finish_reauth_or_continue()
 
         return self.async_show_form(
             step_id="user",
@@ -137,7 +154,18 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             try:
                 await self._client.async_login_with_captcha(user_input["captcha_code"].strip())
             except MiAuthError as err:
-                if err.captcha_url:
+                if err.needs_verification:
+                    # captcha was solved, but Xiaomi additionally demands
+                    # e-mail verification: request the OTP and hand over to
+                    # the OTP step (same handling as in async_step_user)
+                    try:
+                        await self._client.async_send_otp()
+                    except MiAuthError as send_err:
+                        self._last_error = str(send_err)
+                        errors["base"] = "otp_send_failed"
+                    else:
+                        return await self.async_step_otp()
+                elif err.captcha_url:
                     self._captcha_url = err.captcha_url
                     errors["base"] = "captcha_wrong"
                 else:
@@ -146,7 +174,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             else:
                 self._creds = self._client.creds
                 self._form = self._pending_login
-                return await self.async_step_sensor()
+                return await self._finish_reauth_or_continue()
 
         if self._captcha_url:
             try:
@@ -189,7 +217,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 else:
                     self._creds = self._client.creds
                     self._form = self._pending_login
-                    return await self.async_step_sensor()
+                    return await self._finish_reauth_or_continue()
         schema = vol.Schema(
             {
                 vol.Optional("verification_code", description={"suggested_value": ""}): str,
@@ -204,6 +232,89 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 "email": self._pending_login.get(CONF_EMAIL, ""),
             },
         )
+
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
+        """Perform a reauthentication after the Mi session expired."""
+        self._reauth_entry = self.hass.config_entries.async_get_entry(
+            entry_data["entry_id"]
+        )
+        if self._reauth_entry is None:
+            return self.async_abort(reason="reauth_entry_gone")
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Ask for the account password and refresh the stored session."""
+        entry = self._reauth_entry
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+            session = async_get_clientsession(self.hass)
+            old_creds = entry.data.get("credentials", {})
+            client = MiFitnessClient(
+                session,
+                {
+                    "deviceId": old_creds.get("deviceId", ""),
+                    "region": resolve_region(entry.data[CONF_REGION]),
+                },
+            )
+            try:
+                await client.async_login_password(
+                    user_input[CONF_EMAIL], user_input[CONF_PASSWORD]
+                )
+            except MiAuthError as err:
+                if err.captcha_url:
+                    self._client = client
+                    self._pending_login = user_input
+                    self._captcha_url = err.captcha_url
+                    return await self.async_step_captcha()
+                if err.needs_verification:
+                    self._client = client
+                    self._pending_login = user_input
+                    try:
+                        await client.async_send_otp()
+                    except MiAuthError as send_err:
+                        self._last_error = str(send_err)
+                        errors["base"] = "otp_send_failed"
+                    else:
+                        return await self.async_step_otp()
+                else:
+                    errors["base"] = "login_failed"
+                    self._last_error = str(err)
+            else:
+                self._creds = client.creds
+                self._form = user_input
+                return await self._finish_reauth_or_continue()
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_EMAIL, default=entry.data.get(CONF_EMAIL, "")
+                    ): str,
+                    vol.Required(CONF_PASSWORD): str,
+                }
+            ),
+            errors=errors,
+            description_placeholders={
+                "email": entry.data.get(CONF_EMAIL, ""),
+                "error": getattr(self, "_last_error", ""),
+            },
+        )
+
+    async def _finish_reauth_or_continue(self) -> FlowResult:
+        """During reauth: store fresh credentials and reload; else continue setup."""
+        if self._reauth_entry is not None:
+            data = {
+                **self._reauth_entry.data,
+                CONF_EMAIL: self._form[CONF_EMAIL],
+                "credentials": self._creds,
+            }
+            self.hass.config_entries.async_update_entry(self._reauth_entry, data=data)
+            await self.hass.config_entries.async_reload(self._reauth_entry.entry_id)
+            self._reauth_entry = None
+            return self.async_abort(reason="reauth_successful")
+        return await self.async_step_sensor()
 
     async def async_step_sensor(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         errors: dict[str, str] = {}
@@ -239,20 +350,18 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: config_entries.ConfigEntry):
-        return MiFitnessSyncOptionsFlow(config_entry)
+        return MiFitnessSyncOptionsFlow()
 
 
 class MiFitnessSyncOptionsFlow(config_entries.OptionsFlow):
     """Change the mirrored weight sensor."""
 
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self.entry = config_entry
-
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         if user_input is not None:
             # keep existing credentials and other data, update entity selection
-            data = dict(self.entry.data)
+            data = dict(self.config_entry.data)
             data[CONF_WEIGHT_ENTITY] = user_input[CONF_WEIGHT_ENTITY]
+            data[CONF_WEIGHT_UNIT] = user_input.get(CONF_WEIGHT_UNIT, "auto")
             extras = {
                 k: v
                 for k, v in user_input.items()
@@ -262,11 +371,12 @@ class MiFitnessSyncOptionsFlow(config_entries.OptionsFlow):
                 data[CONF_EXTRA_ENTITIES] = extras
             else:
                 data.pop(CONF_EXTRA_ENTITIES, None)
-            self.hass.config_entries.async_update_entry(self.entry, data=data)
+            self.hass.config_entries.async_update_entry(self.config_entry, data=data)
             return self.async_create_entry(title="", data={})
-        current = self.entry.data.get(CONF_WEIGHT_ENTITY)
+        current = self.config_entry.data.get(CONF_WEIGHT_ENTITY)
         schema = {
             **_entity_schema(current),
-            **_metrics_schema(self.entry.data.get(CONF_EXTRA_ENTITIES)),
+            **_weight_unit_schema(self.config_entry.data.get(CONF_WEIGHT_UNIT)),
+            **_metrics_schema(self.config_entry.data.get(CONF_EXTRA_ENTITIES)),
         }
         return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))

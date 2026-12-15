@@ -49,6 +49,14 @@
           "visceral_fat": "Visceral fat sensor",
           "bone": "Bone mass sensor"
         }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "Your Mi Fitness session has expired. Sign in again for {email} to keep using the integration. {error}",
+        "data": {
+          "email": "E-mail address",
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -60,7 +68,9 @@
       "otp_resent": "A new verification code was sent."
     },
     "abort": {
-      "already_configured": "This account is already configured."
+        "reauth_entry_gone": "The linked config entry no longer exists.",
+      "reauth_successful": "Sign-in was successful, the session has been renewed.",
+    "already_configured": "This account is already configured."
     }
   },
   "entity": {
@@ -75,6 +85,7 @@
       "init": {
         "title": "Mi Fitness Weight Sync",
         "data": {
+          "weight_unit": "Weight unit (auto = take from sensor)",
           "weight_entity": "Weight sensor",
           "fat": "Body fat sensor",
           "muscle": "Muscle mass sensor",

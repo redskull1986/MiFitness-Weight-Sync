@@ -715,26 +715,18 @@ class MiFitnessClient:
                 f"POST&{path}&data={data}&rc4_hash__={rc4_hash}&{signed_nonce}".encode()
             ).digest()
         ).decode()
-        return {
-            "form": {
-                "_nonce": nonce,
-                "data": data,
-                "rc4_hash__": rc4_hash,
-                "signature": signature,
-            },
-            "signed_nonce": signed_nonce,
+        form = {
+            "_nonce": nonce,
+            "data": data,
+            "rc4_hash__": rc4_hash,
+            "signature": signature,
         }
-
-    def _decrypt_response(self, signed_nonce: str, body: str) -> str:
-        raw = base64.b64decode(body.strip())
-        return rc4_skip(base64.b64decode(signed_nonce), raw).decode("utf-8", "replace")
+        return form, signed_nonce
 
     async def _encrypted_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         host = health_host(self.creds.get("region", "sg"))
         plaintext = _json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
-        built = self._build_encrypted_form(path, plaintext)
-        form = built["form"]
-        signed_nonce = built["signed_nonce"]
+        form, signed_nonce = self._build_encrypted_form(path, plaintext)
         url = f"https://{host}{path}"
         identity = (
             f"cUserId={self.creds.get('cUserId')}"
@@ -771,20 +763,17 @@ class MiFitnessClient:
         # Response decryption: try RC4 with skip (app variant), then without,
         # then accept a plain-JSON body.
         sn_key = base64.b64decode(signed_nonce)
-        raw = None
+        obj = None
         try:
             raw = base64.b64decode(body.strip())
-        except Exception:
-            raw = None
-        obj = None
-        if raw is not None:
             for fn in (rc4_skip, rc4_plain):
                 try:
-                    text = fn(sn_key, raw).decode("utf-8", "replace")
-                    obj = _json.loads(text)
+                    obj = _json.loads(fn(sn_key, raw).decode("utf-8", "replace"))
                     break
-                except Exception:
+                except (ValueError, UnicodeDecodeError):
                     obj = None
+        except ValueError:
+            pass
         if obj is None:
             try:
                 obj = _json.loads(body)

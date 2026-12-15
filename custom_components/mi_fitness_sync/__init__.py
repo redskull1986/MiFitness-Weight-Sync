@@ -38,10 +38,13 @@ except ImportError:
 from .const import (
     CONF_EXTRA_ENTITIES,
     CONF_WEIGHT_ENTITY,
+    CONF_WEIGHT_UNIT,
     DOMAIN,
     EXTRA_METRICS,
+    MASS_UNITS,
     RATE_METRICS,
     UPLOAD_DELAY_SECONDS,
+    to_kg,
 )
 from .mi_account import MiAuthError, MiFitnessClient
 
@@ -50,21 +53,6 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [Platform.BUTTON]
 
 RETRY_DELAY = 30
-_UNIT_TO_KG = {
-    "kg": 1.0,
-    "g": 0.001,
-    "lb": 0.45359237,
-    "lbs": 0.45359237,
-    "st": 6.35029318,
-    "oz": 0.028349523125,
-}
-
-
-def _to_kg(value: float, unit: str | None) -> float:
-    factor = _UNIT_TO_KG.get((unit or "kg").strip().lower(), 1.0)
-    return value * factor
-
-
 class WeightSyncController:
     """Listens for weight sensor changes and uploads them to Mi Fitness."""
 
@@ -77,7 +65,7 @@ class WeightSyncController:
         self._unsub = None
         self._task: asyncio.Task | None = None
         self._debounce_cancel = None
-        self._pending: tuple[float, datetime] | None = None
+        self._pending: tuple[float, datetime, float, str | None] | None = None
         self._last_value: float | None = None
         self._last_time = 0.0
         self._extra_entities: dict[str, str] = entry.data.get(CONF_EXTRA_ENTITIES, {})
@@ -91,6 +79,11 @@ class WeightSyncController:
                 await self.client.async_refresh_session()
                 await self.client.async_verify()
             except MiAuthError as err:
+                # expired session: start the UI reauth flow so the user can
+                # sign in again without removing and re-adding the integration
+                self.hass.async_create_task(
+                    self.entry.async_start_reauth(self.hass)
+                )
                 raise ConfigEntryNotReady(
                     f"Mi Fitness session invalid, please re-authenticate: {err}"
                 ) from err
@@ -152,20 +145,23 @@ class WeightSyncController:
             self._baseline = None
             return
 
+        unit = new_state.attributes.get("unit_of_measurement")
+        override = self.entry.data.get(CONF_WEIGHT_UNIT)
+        if override and override != "auto":
+            unit = override
+        kg = round(to_kg(value, unit), 2)
+
         now = time.monotonic()
         if (
             self._last_value is not None
-            and abs(value - self._last_value) < 0.001
+            and abs(kg - self._last_value) < 0.01
             and now - self._last_time < 60
         ):
             return
 
-        unit = new_state.attributes.get("unit_of_measurement")
-        kg = round(_to_kg(value, unit), 2)
-
         # debounce: wait UPLOAD_DELAY_SECONDS before uploading so that
         # quickly following updates (e.g. scale stabilization) are merged
-        self._pending = (kg, when)
+        self._pending = (kg, when, value, unit)
         if self._debounce_cancel:
             self._debounce_cancel()
             self._debounce_cancel = None
@@ -178,11 +174,13 @@ class WeightSyncController:
         self._debounce_cancel = None
         if self._pending is None:
             return
-        kg, when = self._pending
+        kg, when, raw_value, raw_unit = self._pending
         self._pending = None
         if self._task and not self._task.done():
             self._task.cancel()
-        self._task = self.hass.async_create_task(self._async_upload(kg, when))
+        self._task = self.hass.async_create_task(
+            self._async_upload(kg, when, raw_value, raw_unit)
+        )
 
     async def async_manual_sync(self) -> None:
         """Manually upload the current weight (used by the sync button)."""
@@ -200,15 +198,21 @@ class WeightSyncController:
             _LOGGER.warning("Manual sync: %s value must be positive", entity)
             return
         unit = state.attributes.get("unit_of_measurement")
-        kg = round(_to_kg(value, unit), 2)
+        override = self.entry.data.get(CONF_WEIGHT_UNIT)
+        if override and override != "auto":
+            unit = override
+        kg = round(to_kg(value, unit), 2)
         when = state.last_changed or dt_util.utcnow()
+        raw_value, raw_unit = value, unit
         # cancel any pending debounced upload, we sync right now
         if self._debounce_cancel:
             self._debounce_cancel()
             self._debounce_cancel = None
         if self._task and not self._task.done():
             self._task.cancel()
-        self._task = self.hass.async_create_task(self._async_upload(kg, when))
+        self._task = self.hass.async_create_task(
+            self._async_upload(kg, when, raw_value, raw_unit)
+        )
 
     def _async_collect_extras(self) -> dict[str, tuple[float, str | None]]:
         """Read current values of the optional body-composition sensors."""
@@ -225,28 +229,38 @@ class WeightSyncController:
                 extras[key] = (value, state.attributes.get("unit_of_measurement"))
         return extras
 
-    async def _async_upload(self, kg: float, when: datetime) -> None:
+    async def _async_upload(
+        self,
+        kg: float,
+        when: datetime,
+        raw_weight: float | None = None,
+        raw_unit: str | None = None,
+    ) -> None:
         tz_offset = int(when.utcoffset().total_seconds()) if when.utcoffset() else 0
         tz_units = int(tz_offset / 900)
         ts = int(when.timestamp())
         raw_extras = self._async_collect_extras()
         extras: dict[str, float] = {}
+        detail: list[str] = []
         for key, (value, unit) in raw_extras.items():
             if key not in EXTRA_METRICS:
                 continue
             # Mi's *_rate keys expect PERCENTAGES (Mi derives the kg display
             # from weight itself). Convert mass-based sensor readings to %.
-            if key in RATE_METRICS and (unit or "").strip().lower() in (
-                "kg",
-                "g",
-                "lb",
-                "lbs",
-                "st",
-                "oz",
-            ):
-                mass_kg = _to_kg(value, unit)
+            is_mass_unit = (unit or "").strip().lower() in MASS_UNITS
+            original = value
+            if key in RATE_METRICS and is_mass_unit:
                 if kg > 0:
-                    value = round(mass_kg / kg * 100, 1)
+                    value = round(to_kg(value, unit) / kg * 100, 1)
+                    detail.append(f"{key}: {original}{unit or ''} -> {value}% (auto)")
+                else:
+                    detail.append(f"{key}: {original}{unit or ''} -> {value} (no weight)")
+            elif is_mass_unit:
+                # absolute mass metric (e.g. bone mass): Mi expects kg
+                value = round(to_kg(value, unit), 2)
+                detail.append(f"{key}: {original}{unit or ''} -> {value} kg (auto)")
+            else:
+                detail.append(f"{key}: {value}{unit or ''} (as-is)")
             extras[EXTRA_METRICS[key]] = value
         for attempt in (0, 1):
             try:
@@ -262,8 +276,14 @@ class WeightSyncController:
                             "Mi session refresh failed, please re-authenticate: %s",
                             refresh_err,
                         )
+                        self.hass.async_create_task(
+                            self.entry.async_start_reauth(self.hass)
+                        )
                         return
                 _LOGGER.error("Could not upload weight to Mi Fitness: %s", err)
+                self.hass.async_create_task(
+                    self.entry.async_start_reauth(self.hass)
+                )
                 return
             except asyncio.CancelledError:
                 raise
@@ -273,6 +293,16 @@ class WeightSyncController:
             self._last_value = kg
             self._last_time = time.monotonic()
             _LOGGER.debug("Uploaded weight %.2f kg (+%d extras) to Mi Fitness", kg, len(extras))
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                weight_info = "n/a"
+                if raw_weight is not None:
+                    weight_info = f"{raw_weight}{raw_unit or ''} -> {kg} kg (auto)"
+                _LOGGER.debug(
+                    "Mi upload details: time=%s, weight=%s, extras: %s",
+                    when.isoformat(),
+                    weight_info,
+                    "; ".join(detail) if detail else "none",
+                )
             return
 
 

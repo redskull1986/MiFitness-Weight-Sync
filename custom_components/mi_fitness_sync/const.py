@@ -4,6 +4,24 @@ DOMAIN = "mi_fitness_sync"
 CONF_REGION = "region"
 CONF_WEIGHT_ENTITY = "weight_entity"
 CONF_EXTRA_ENTITIES = "extra_entities"
+CONF_WEIGHT_UNIT = "weight_unit"
+
+# known mass units and their factor to kilograms; used for the weight
+# sensor and for absolute (non-%) metric sensors
+MASS_UNITS = {
+    "kg": 1.0,
+    "g": 0.001,
+    "lb": 0.45359237,
+    "lbs": 0.45359237,
+    "st": 6.35029318,
+    "oz": 0.028349523125,
+}
+
+
+def to_kg(value: float, unit: str | None) -> float:
+    """Convert a mass value to kg; unknown/missing units are assumed kg."""
+    factor = MASS_UNITS.get((unit or "kg").strip().lower(), 1.0)
+    return value * factor
 
 # Optional body-composition metrics mapped to Mi cloud value-JSON keys
 EXTRA_METRICS = {

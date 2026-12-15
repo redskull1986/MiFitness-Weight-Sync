@@ -49,6 +49,14 @@
           "visceral_fat": "Viszerales Fett",
           "bone": "Knochenmasse-Sensor"
         }
+      },
+      "reauth_confirm": {
+        "title": "Erneut anmelden",
+        "description": "Die Mi-Fitness-Sitzung ist abgelaufen. Melde dich für {email} erneut an, um die Integration weiter zu nutzen. {error}",
+        "data": {
+          "email": "E-Mail-Adresse",
+          "password": "Passwort"
+        }
       }
     },
     "error": {
@@ -60,14 +68,9 @@
       "otp_resent": "Ein neuer Verifizierungscode wurde gesendet."
     },
     "abort": {
-      "already_configured": "Dieses Konto ist bereits eingerichtet."
-    }
-  },
-  "entity": {
-    "button": {
-      "sync_now": {
-        "name": "Sync now"
-      }
+        "reauth_entry_gone": "Der zugehörige Eintrag existiert nicht mehr.",
+      "reauth_successful": "Die Anmeldung war erfolgreich, die Sitzung wurde erneuert.",
+    "already_configured": "Dieses Konto ist bereits eingerichtet."
     }
   },
   "entity": {
@@ -82,6 +85,7 @@
       "init": {
         "title": "Mi Fitness Gewichts-Sync",
         "data": {
+          "weight_unit": "Gewichtseinheit (auto = vom Sensor übernehmen)",
           "weight_entity": "Gewichtssensor",
           "fat": "Körperfett-Sensor",
           "muscle": "Muskelmasse-Sensor",

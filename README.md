@@ -16,12 +16,12 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
 
   | HA-Sensor            | Erwartete Einheit | Cloud-Feld       |
   | -------------------- | ----------------- | ---------------- |
-  | Körperfett (`fat`)   | % (kg-Sensoren werden automatisch umgerechnet) | `body_fat_rate` |
+  | Körperfett (`fat`)   | % (autom. Umrechnung) | `body_fat_rate` |
   | Muskel (`muscle`)    | % (autom. Umrechnung) | `muscle_rate` |
   | Wasser (`water`)     | % (autom. Umrechnung) | `water_rate` |
   | Protein (`protein`)  | % (autom. Umrechnung) | `protein_rate` |
   | Viszerales Fett      | Level (direkt)    | `visceral_fat`   |
-  | Knochenmasse (`bone`)| kg (direkt)       | `bone_mass`      |
+  | Knochenmasse (`bone`)| kg (autom. Umrechnung) | `bone_mass` |
 
 - **„Jetzt synchronisieren“-Button:** Synchronisiert den letzten Wert sofort,
   ohne Debounce.
@@ -30,6 +30,25 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
 - **Konfigurierbar per UI:** Login (E-Mail/Passwort/Region, Captcha + E-Mail-OTP)
   und Sensorauswahl erfolgen komplett über den Config-Flow; Änderungen an den
   Optionen laden die Integration automatisch neu.
+
+## Anforderungen
+
+- Home Assistant **2024.11 oder neuer**
+- Ein HACS-fähiges Setup für die Installation (siehe unten)
+
+## Einheiten
+
+- **Gewichtssensor:** Die Einheit wird automatisch aus dem Attribut
+  `unit_of_measurement` des Sensors gelesen und nach kg umgerechnet.
+  Unterstützt werden **kg, g, lb/lbs, st (Stone) und oz**. Über die Optionen der
+  Integration lässt sich die Einheit auch manuell festlegen (Standard: *auto*),
+  falls der Sensor keine oder eine falsche Einheit meldet.
+- **Körperfett, Muskel, Wasser, Protein:** Werden in **%** erwartet. Meldet der
+  Sensor eine Masseneinheit (kg/g/lb/lbs/st/oz), wird der Wert automatisch in
+  Prozent des Gewichts umgerechnet.
+- **Knochenmasse:** Wird in **kg** erwartet; andere Masseneinheiten werden
+  automatisch umgerechnet.
+- **Viszerales Fett:** Ein Level-Wert, keine Umrechnung.
 
 ## Installation
 
@@ -69,7 +88,7 @@ Messungen.
 
 ## KI Nutzung
 
-Diese Integration ist vollständig mit KI Hilfe erstellt worden.
+Diese Integration ist vollständig mit KI Hilfe erstellt worden (mistral.ai).
 Die Nutzung passiert auf eigene Gefahr (mögliche Kontosperrungen etc.)
 
 ## Credits & Quellen
