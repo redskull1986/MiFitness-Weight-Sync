@@ -16,12 +16,12 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
 
   | HA-Sensor            | Erwartete Einheit | Cloud-Feld       |
   | -------------------- | ----------------- | ---------------- |
-  | Körperfett (`fat`)   | % (kg-Sensoren werden automatisch umgerechnet) | `body_fat_rate` |
+  | Körperfett (`fat`)   | % (autom. Umrechnung) | `body_fat_rate` |
   | Muskel (`muscle`)    | % (autom. Umrechnung) | `muscle_rate` |
   | Wasser (`water`)     | % (autom. Umrechnung) | `water_rate` |
   | Protein (`protein`)  | % (autom. Umrechnung) | `protein_rate` |
   | Viszerales Fett      | Level (direkt)    | `visceral_fat`   |
-  | Knochenmasse (`bone`)| kg (andere Masseneinheiten werden automatisch umgerechnet) | `bone_mass` |
+  | Knochenmasse (`bone`)| kg (autom. Umrechnung) | `bone_mass` |
 
 - **„Jetzt synchronisieren“-Button:** Synchronisiert den letzten Wert sofort,
   ohne Debounce.
@@ -33,8 +33,7 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
 
 ## Anforderungen
 
-- Home Assistant **2024.11 oder neuer** (die Integration nutzt die seit 2024.11
-  eingebaute `config_entry`-Property des Options-Flows)
+- Home Assistant **2024.11 oder neuer**
 - Ein HACS-fähiges Setup für die Installation (siehe unten)
 
 ## Einheiten
@@ -89,7 +88,7 @@ Messungen.
 
 ## KI Nutzung
 
-Diese Integration ist vollständig mit KI Hilfe erstellt worden.
+Diese Integration ist vollständig mit KI Hilfe erstellt worden (mistral.ai).
 Die Nutzung passiert auf eigene Gefahr (mögliche Kontosperrungen etc.)
 
 ## Credits & Quellen
