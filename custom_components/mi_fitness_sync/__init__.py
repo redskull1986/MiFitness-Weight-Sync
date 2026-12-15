@@ -16,24 +16,10 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
-try:
-    from homeassistant.helpers.event import async_call_later  # type: ignore[attr-defined]
-except ImportError:
-    from homeassistant.core import async_call_later  # type: ignore[no-redef]
-
-try:  # HA >= 2025.x renamed the state listener helpers
-    from homeassistant.helpers.event import (
-        async_track_state_changed_event,  # type: ignore[attr-defined]
-    )
-except ImportError:
-    try:
-        from homeassistant.helpers.event import (  # type: ignore[no-redef]
-            async_track_state_change_event as async_track_state_changed_event,
-        )
-    except ImportError:
-        from homeassistant.core import (  # type: ignore[no-redef]
-            async_track_state_changed_event,
-        )
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_changed_event,
+)
 
 from .const import (
     CONF_EXTRA_ENTITIES,
@@ -52,7 +38,6 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.BUTTON]
 
-RETRY_DELAY = 30
 class WeightSyncController:
     """Listens for weight sensor changes and uploads them to Mi Fitness."""
 
