@@ -220,7 +220,11 @@ class WeightSyncController:
         raw_weight: float | None = None,
         raw_unit: str | None = None,
     ) -> None:
-        tz_offset = int(when.utcoffset().total_seconds()) if when.utcoffset() else 0
+        # last_changed and utcnow() are UTC-aware, so utcoffset() would
+        # always be 0 and Mi Fitness would store the wrong zone. Convert
+        # to HA's local timezone first (same instant, local wall clock).
+        local_when = dt_util.as_local(when)
+        tz_offset = int(local_when.utcoffset().total_seconds()) if local_when.utcoffset() else 0
         tz_units = int(tz_offset / 900)
         ts = int(when.timestamp())
         raw_extras = self._async_collect_extras()
@@ -295,7 +299,7 @@ class WeightSyncController:
                     weight_info = f"{raw_weight}{raw_unit or ''} -> {kg} kg (auto)"
                 _LOGGER.debug(
                     "Mi upload details: time=%s, weight=%s, extras: %s",
-                    when.isoformat(),
+                    local_when.isoformat(),
                     weight_info,
                     "; ".join(detail) if detail else "none",
                 )
