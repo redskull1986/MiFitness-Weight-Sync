@@ -234,10 +234,12 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
-        """Perform a reauthentication after the Mi session expired."""
-        self._reauth_entry = self.hass.config_entries.async_get_entry(
-            entry_data["entry_id"]
-        )
+        """Perform a reauthentication after the Mi session expired.
+
+        HA passes the config entry's data here, not a dict with an entry_id.
+        Use the built-in helper to resolve the entry being reauthenticated.
+        """
+        self._reauth_entry = self._get_reauth_entry()
         if self._reauth_entry is None:
             return self.async_abort(reason="reauth_entry_gone")
         return await self.async_step_reauth_confirm()
