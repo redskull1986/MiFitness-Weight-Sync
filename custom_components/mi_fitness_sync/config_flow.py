@@ -133,6 +133,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "login_failed"
                     self._last_error = str(err)
             else:
+                await self._async_claim_account(user_input[CONF_EMAIL])
                 self._creds = client.creds
                 self._form = user_input
                 return await self._finish_reauth_or_continue()
@@ -172,6 +173,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "login_failed"
                     self._last_error = str(err)
             else:
+                await self._async_claim_account(self._pending_login[CONF_EMAIL])
                 self._creds = self._client.creds
                 self._form = self._pending_login
                 return await self._finish_reauth_or_continue()
@@ -215,6 +217,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "otp_wrong"
                     self._last_error = str(err)
                 else:
+                    await self._async_claim_account(self._pending_login[CONF_EMAIL])
                     self._creds = self._client.creds
                     self._form = self._pending_login
                     return await self._finish_reauth_or_continue()
@@ -284,6 +287,8 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "login_failed"
                     self._last_error = str(err)
             else:
+                await self.async_set_unique_id(user_input[CONF_EMAIL].strip().lower())
+                self._abort_if_unique_id_mismatch()
                 self._creds = client.creds
                 self._form = user_input
                 return await self._finish_reauth_or_continue()
@@ -317,6 +322,11 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             self._reauth_entry = None
             return self.async_abort(reason="reauth_successful")
         return await self.async_step_sensor()
+
+    async def _async_claim_account(self, email: str) -> None:
+        """Bind this flow to one account so duplicates cannot be created."""
+        await self.async_set_unique_id(email.strip().lower())
+        self._abort_if_unique_id_configured()
 
     async def async_step_sensor(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         errors: dict[str, str] = {}
