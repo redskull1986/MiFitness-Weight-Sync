@@ -63,4 +63,14 @@ USER_AGENT = (
 AUTH_KEY = "rwelJuWBFJxmbMKD"
 UPLOAD_SID = "xiaomiwear_app_manually"
 
-REGIONS = ["cn", "sg", "us", "de", "ru", "i2"]
+# region server codes with human-readable labels (order = UI order);
+# REGIONS is derived so both lists can never drift apart
+REGION_LABELS = [
+    ("de", "Europe (de)"),
+    ("sg", "Singapore (sg)"),
+    ("us", "United States (us)"),
+    ("cn", "China (cn)"),
+    ("ru", "Russia (ru)"),
+    ("i2", "India (i2)"),
+]
+REGIONS = [r for r, _ in REGION_LABELS]

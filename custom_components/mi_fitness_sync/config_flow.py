@@ -19,7 +19,7 @@ from .const import (
     DOMAIN,
     EXTRA_METRICS,
     MASS_UNITS,
-    REGIONS,
+    REGION_LABELS,
 )
 from .mi_account import MiAuthError, MiFitnessClient, resolve_region
 
@@ -62,14 +62,7 @@ def _region_schema(default: str = "de") -> dict:
             selector.SelectSelectorConfig(
                 options=[
                     selector.SelectOptionDict(value=r, label=n)
-                    for r, n in [
-                        ("de", "Europe (de)"),
-                        ("sg", "Singapore (sg)"),
-                        ("us", "United States (us)"),
-                        ("cn", "China (cn)"),
-                        ("ru", "Russia (ru)"),
-                        ("i2", "India (i2)"),
-                    ]
+                    for r, n in REGION_LABELS
                 ],
                 mode=selector.SelectSelectorMode.DROPDOWN,
             )
