@@ -93,6 +93,45 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         self._last_error: str = ""
         self._reauth_entry: config_entries.ConfigEntry | None = None
 
+    async def _async_try_login(
+        self, client: MiFitnessClient, login_data: dict[str, Any]
+    ) -> tuple[dict[str, str], ConfigFlowResult | None]:
+        """Run a password login and route captcha/2FA challenges.
+
+        Returns (errors, result). result is set when the flow must show the
+        captcha/OTP step or is already finished; errors is set when the
+        caller has to re-show its own form. On success the fresh credentials
+        are already stored in self._creds / self._form.
+        """
+        errors: dict[str, str] = {}
+        try:
+            await client.async_login_password(
+                login_data[CONF_EMAIL], login_data[CONF_PASSWORD]
+            )
+        except MiAuthError as err:
+            if err.captcha_url:
+                self._client = client
+                self._pending_login = login_data
+                self._captcha_url = err.captcha_url
+                return {}, await self.async_step_captcha()
+            if err.needs_verification:
+                self._client = client
+                self._pending_login = login_data
+                try:
+                    await client.async_send_otp()
+                except MiAuthError as send_err:
+                    self._last_error = str(send_err)
+                    errors["base"] = "otp_send_failed"
+                else:
+                    return {}, await self.async_step_otp()
+            else:
+                errors["base"] = "login_failed"
+                self._last_error = str(err)
+            return errors, None
+        self._creds = client.creds
+        self._form = login_data
+        return {}, await self._finish_reauth_or_continue()
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -103,34 +142,9 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 session,
                 {"deviceId": "", "region": resolve_region(user_input[CONF_REGION])},
             )
-            try:
-                await client.async_login_password(
-                    user_input[CONF_EMAIL], user_input[CONF_PASSWORD]
-                )
-            except MiAuthError as err:
-                if err.captcha_url:
-                    self._client = client
-                    self._pending_login = user_input
-                    self._captcha_url = err.captcha_url
-                    return await self.async_step_captcha()
-                if err.needs_verification:
-                    self._client = client
-                    self._pending_login = user_input
-                    try:
-                        await client.async_send_otp()
-                    except MiAuthError as send_err:
-                        self._last_error = str(send_err)
-                        errors["base"] = "otp_send_failed"
-                    else:
-                        return await self.async_step_otp()
-                else:
-                    errors["base"] = "login_failed"
-                    self._last_error = str(err)
-            else:
-                await self._async_claim_account(user_input[CONF_EMAIL])
-                self._creds = client.creds
-                self._form = user_input
-                return await self._finish_reauth_or_continue()
+            errors, result = await self._async_try_login(client, user_input)
+            if result is not None:
+                return result
 
         return self.async_show_form(
             step_id="user",
@@ -257,35 +271,10 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     "region": resolve_region(entry.data[CONF_REGION]),
                 },
             )
-            try:
-                await client.async_login_password(
-                    user_input[CONF_EMAIL], user_input[CONF_PASSWORD]
-                )
-            except MiAuthError as err:
-                if err.captcha_url:
-                    self._client = client
-                    self._pending_login = user_input
-                    self._captcha_url = err.captcha_url
-                    return await self.async_step_captcha()
-                if err.needs_verification:
-                    self._client = client
-                    self._pending_login = user_input
-                    try:
-                        await client.async_send_otp()
-                    except MiAuthError as send_err:
-                        self._last_error = str(send_err)
-                        errors["base"] = "otp_send_failed"
-                    else:
-                        return await self.async_step_otp()
-                else:
-                    errors["base"] = "login_failed"
-                    self._last_error = str(err)
-            else:
-                await self.async_set_unique_id(user_input[CONF_EMAIL].strip().lower())
-                self._abort_if_unique_id_mismatch()
-                self._creds = client.creds
-                self._form = user_input
-                return await self._finish_reauth_or_continue()
+            errors, result = await self._async_try_login(client, user_input)
+            if result is not None:
+                return result
+
         return self.async_show_form(
             step_id="reauth_confirm",
             data_schema=vol.Schema(
@@ -306,6 +295,10 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def _finish_reauth_or_continue(self) -> ConfigFlowResult:
         """During reauth: store fresh credentials and reload; else continue setup."""
         if self._reauth_entry is not None:
+            # the reauthenticated account must stay the one the entry is
+            # bound to; silently switching accounts would corrupt unique_id
+            await self.async_set_unique_id(self._form[CONF_EMAIL].strip().lower())
+            self._abort_if_unique_id_mismatch()
             data = {
                 **self._reauth_entry.data,
                 CONF_EMAIL: self._form[CONF_EMAIL],
