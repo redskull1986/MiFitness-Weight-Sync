@@ -55,6 +55,23 @@ class WeightSyncController:
         self._last_value: float | None = None
         self._last_time = 0.0
         self._extra_entities: dict[str, str] = entry.data.get(CONF_EXTRA_ENTITIES, {})
+        # snapshot of the entry data to detect credentials-only updates
+        # (token rotation) in the update listener
+        self._entry_snapshot: dict[str, Any] = dict(entry.data)
+
+    def _async_persist_creds(self) -> None:
+        """Store rotated session credentials in the config entry.
+
+        async_refresh_session only updates the in-memory creds; without
+        this, a HA restart would reload the stale (rotated) tokens and a
+        rotated passToken would force a full re-login.
+        """
+        creds = dict(self.client.creds)
+        if creds == self.entry.data.get("credentials"):
+            return
+        self.hass.config_entries.async_update_entry(
+            self.entry, data={**self.entry.data, "credentials": creds}
+        )
 
     async def async_setup(self) -> None:
         # validate session once; try refresh if expired
@@ -63,6 +80,7 @@ class WeightSyncController:
         except MiAuthError:
             try:
                 await self.client.async_refresh_session()
+                self._async_persist_creds()
                 await self.client.async_verify()
             except MiAuthError as err:
                 # HA puts the entry in an error state and starts the reauth
@@ -270,6 +288,7 @@ class WeightSyncController:
                     _LOGGER.debug("Mi upload failed (%s), refreshing session", err)
                     try:
                         await self.client.async_refresh_session()
+                        self._async_persist_creds()
                         continue
                     except MiAuthError as refresh_err:
                         _LOGGER.error(
@@ -319,7 +338,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+def _without_credentials(data: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in data.items() if k != "credentials"}
+
+
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    controller = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if controller is not None:
+        snapshot = getattr(controller, "_entry_snapshot", None)
+        if (
+            snapshot is not None
+            and _without_credentials(entry.data) == _without_credentials(snapshot)
+        ):
+            # token rotation only: the running controller already uses the
+            # fresh credentials, a reload would interrupt the upload retry
+            controller._entry_snapshot = dict(entry.data)
+            return
+        controller._entry_snapshot = dict(entry.data)
     await hass.config_entries.async_reload(entry.entry_id)
 
 
