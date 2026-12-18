@@ -33,7 +33,7 @@ from .const import (
     UPLOAD_DELAY_SECONDS,
     to_kg,
 )
-from .mi_account import MiAuthError, MiFitnessClient
+from .mi_account import MiApiError, MiAuthError, MiFitnessClient
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -89,6 +89,9 @@ class WeightSyncController:
                 raise ConfigEntryAuthFailed(
                     f"Mi Fitness session invalid, please re-authenticate: {err}"
                 ) from err
+        except MiApiError as err:
+            # cloud overloaded/unreachable: temporary, retry without reauth
+            raise ConfigEntryNotReady(f"Mi cloud not reachable: {err}") from err
 
         entity = self.entry.data[CONF_WEIGHT_ENTITY]
 
@@ -303,6 +306,10 @@ class WeightSyncController:
                 self.hass.async_create_task(
                     self.entry.async_start_reauth(self.hass)
                 )
+                return
+            except MiApiError as err:
+                # rate limit / 5xx: tokens are fine, do NOT re-authenticate
+                _LOGGER.warning("Mi cloud API error, upload skipped: %s", err)
                 return
             except asyncio.CancelledError:
                 raise

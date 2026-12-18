@@ -85,6 +85,19 @@ class MiAuthError(Exception):
         self.needs_verification = needs_verification
 
 
+class MiApiError(Exception):
+    """Mi cloud API/transport error (rate limit, 5xx, ...) - NOT an auth problem.
+
+    Raising this instead of MiAuthError keeps the integration from starting
+    a full re-login when the tokens are still valid and the cloud is only
+    overloaded or briefly unreachable.
+    """
+
+    def __init__(self, message: str, code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -757,9 +770,9 @@ class MiFitnessClient:
         if status in (401, 403):
             raise MiAuthError("Mi cloud rejected the session (expired)")
         if status == 429:
-            raise MiAuthError("Mi cloud rate limit (HTTP 429)")
+            raise MiApiError("Mi cloud rate limit (HTTP 429)", code=429)
         if status < 200 or status > 299:
-            raise MiAuthError(f"Mi cloud HTTP {status}: {body[:160]}")
+            raise MiApiError(f"Mi cloud HTTP {status}: {body[:160]}", code=status)
         # Response decryption: try RC4 with skip (app variant), then without,
         # then accept a plain-JSON body.
         sn_key = base64.b64decode(signed_nonce)
@@ -786,7 +799,7 @@ class MiFitnessClient:
                 )
                 if body.startswith("<") or "login" in body.lower():
                     raise MiAuthError("Session may be expired (undecryptable response)")
-                raise MiAuthError("Failed to decrypt Mi response")
+                raise MiApiError("Failed to decrypt Mi response")
         code = obj.get("code", 0)
         try:
             code = int(code)
