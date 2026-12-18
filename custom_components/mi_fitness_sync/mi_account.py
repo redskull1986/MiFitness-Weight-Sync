@@ -10,7 +10,6 @@ import base64
 import hashlib
 import logging
 import json as _json
-import random
 import re
 import secrets
 import time
@@ -150,6 +149,9 @@ class MiFitnessClient:
         # per-domain cookie store: {domain_suffix: {name: value}}
         self._cookies: dict[str, dict[str, str]] = {}
         self._challenge: dict[str, Any] | None = None
+        # per-instance state (must not live on the class)
+        self._last_p_ur: str = ""
+        self._verify_page_url: str = ""
 
     # ------------------------------------------------------------------ cookies
     def _seed_device_cookies(self) -> None:
@@ -435,12 +437,10 @@ class MiFitnessClient:
             break
         return service_token, region
 
-    _last_p_ur = ""
-
     # ----------------------------------------------------------------- captcha
     async def async_get_captcha_image(self, captcha_url: str) -> tuple[bytes, str]:
         """Download captcha picture. Returns (image_bytes, ick)."""
-        status, body_bytes = 0, b""
+        body_bytes = b""
         ick = ""
         try:
             async with self._http.get(
@@ -476,8 +476,6 @@ class MiFitnessClient:
         await self._handle_auth_response(auth, ch["deviceId"])
 
     # --------------------------------------------------------------------- OTP
-    _verify_page_url = ""
-
     @staticmethod
     def _parse_context(url: str) -> str:
         m = re.search(r"[?&]context=([^&]+)", url or "")
@@ -721,7 +719,9 @@ class MiFitnessClient:
         self._seed_device_cookies()
 
     # ------------------------------------------------------------- encrypted API
-    def _build_encrypted_form(self, path: str, plaintext: str) -> dict[str, str]:
+    def _build_encrypted_form(
+        self, path: str, plaintext: str
+    ) -> tuple[dict[str, str], str]:
         ssecurity = self.creds["ssecurity"]
         minutes = int(time.time() / 60) & 0xFFFFFFFF
         nonce_bytes = secrets.token_bytes(8) + minutes.to_bytes(4, "big")
