@@ -181,7 +181,6 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "login_failed"
                     self._last_error = str(err)
             else:
-                await self._async_claim_account(self._pending_login[CONF_EMAIL])
                 self._creds = self._client.creds
                 self._form = self._pending_login
                 return await self._finish_reauth_or_continue()
@@ -225,7 +224,6 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "otp_wrong"
                     self._last_error = str(err)
                 else:
-                    await self._async_claim_account(self._pending_login[CONF_EMAIL])
                     self._creds = self._client.creds
                     self._form = self._pending_login
                     return await self._finish_reauth_or_continue()
@@ -297,7 +295,15 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         if self._reauth_entry is not None:
             # the reauthenticated account must stay the one the entry is
             # bound to; silently switching accounts would corrupt unique_id
-            await self.async_set_unique_id(self._form[CONF_EMAIL].strip().lower())
+            email = self._form[CONF_EMAIL].strip().lower()
+            stored_email = (self._reauth_entry.data.get(CONF_EMAIL) or "").strip().lower()
+            if self._reauth_entry.unique_id is None and email == stored_email:
+                # entry predates the unique_id fix: adopt the (unchanged) account;
+                # a different e-mail still hits the mismatch abort below
+                self.hass.config_entries.async_update_entry(
+                    self._reauth_entry, unique_id=email
+                )
+            await self.async_set_unique_id(email)
             self._abort_if_unique_id_mismatch()
             data = {
                 **self._reauth_entry.data,
@@ -308,6 +314,10 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             await self.hass.config_entries.async_reload(self._reauth_entry.entry_id)
             self._reauth_entry = None
             return self.async_abort(reason="reauth_successful")
+        # new setup: bind the flow to this account (also for logins without
+        # captcha/OTP) so duplicates are rejected; not used during reauth,
+        # where the entry itself already owns the unique_id
+        await self._async_claim_account(self._form[CONF_EMAIL])
         return await self.async_step_sensor()
 
     async def _async_claim_account(self, email: str) -> None:

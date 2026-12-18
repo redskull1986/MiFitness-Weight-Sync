@@ -10,7 +10,7 @@ from typing import Any
 from homeassistant.const import Platform
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import CONF_EMAIL, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -89,6 +89,10 @@ class WeightSyncController:
                 raise ConfigEntryAuthFailed(
                     f"Mi Fitness session invalid, please re-authenticate: {err}"
                 ) from err
+            except MiApiError as err:
+                # the refresh/verify itself hit a temporary cloud problem;
+                # a sibling "except MiApiError" below would NOT catch this
+                raise ConfigEntryNotReady(f"Mi cloud not reachable: {err}") from err
         except MiApiError as err:
             # cloud overloaded/unreachable: temporary, retry without reauth
             raise ConfigEntryNotReady(f"Mi cloud not reachable: {err}") from err
@@ -302,6 +306,14 @@ class WeightSyncController:
                             self.entry.async_start_reauth(self.hass)
                         )
                         return
+                    except MiApiError as refresh_err:
+                        # temporary cloud problem while refreshing: tokens may
+                        # still be fine, do NOT re-authenticate
+                        _LOGGER.warning(
+                            "Mi cloud API error during session refresh, upload skipped: %s",
+                            refresh_err,
+                        )
+                        return
                 _LOGGER.error("Could not upload weight to Mi Fitness: %s", err)
                 self.hass.async_create_task(
                     self.entry.async_start_reauth(self.hass)
@@ -332,7 +344,19 @@ class WeightSyncController:
             return
 
 
+def _async_ensure_unique_id(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Entries created before the unique_id fix have none; add it (reauth needs it)."""
+    email = (entry.data.get(CONF_EMAIL) or "").strip().lower()
+    if entry.unique_id or not email:
+        return
+    if hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, email) is not None:
+        # another entry already uses this account; leave this one alone
+        return
+    hass.config_entries.async_update_entry(entry, unique_id=email)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    _async_ensure_unique_id(hass, entry)
     controller = WeightSyncController(hass, entry)
     await controller.async_setup()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = controller
@@ -367,9 +391,13 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    controller = hass.data.pop(DOMAIN, {}).get(entry.entry_id)
-    if controller:
-        controller._stop_listening()
-        if controller._task and not controller._task.done():
-            controller._task.cancel()
+    if unload_ok:
+        domain_data = hass.data.get(DOMAIN, {})
+        controller = domain_data.pop(entry.entry_id, None)
+        if controller:
+            controller._stop_listening()
+            if controller._task and not controller._task.done():
+                controller._task.cancel()
+        if not domain_data:
+            hass.data.pop(DOMAIN, None)
     return unload_ok
