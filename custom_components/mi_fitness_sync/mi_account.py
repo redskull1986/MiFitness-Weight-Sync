@@ -197,21 +197,26 @@ class MiFitnessClient:
         status, body, setc, location = 0, "", [], None
         current = url
         for _ in range(max_redirects + 1):
-            async with self._http.get(
-                current,
-                headers={
-                    "User-Agent": USER_AGENT,
-                    "Cookie": self._cookie_header(current),
-                },
-                allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(total=30),
-            ) as resp:
-                status = resp.status
-                body = await resp.text()
-                setc = resp.headers.getall("Set-Cookie", [])
-                for c in setc:
-                    self._set_cookie_from_header(c)
-                location = resp.headers.get("Location")
+            try:
+                async with self._http.get(
+                    current,
+                    headers={
+                        "User-Agent": USER_AGENT,
+                        "Cookie": self._cookie_header(current),
+                    },
+                    allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(total=30),
+                ) as resp:
+                    status = resp.status
+                    body = await resp.text()
+                    setc = resp.headers.getall("Set-Cookie", [])
+                    for c in setc:
+                        self._set_cookie_from_header(c)
+                    location = resp.headers.get("Location")
+            except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+                raise MiApiError(
+                    f"Network error requesting {urlparse(current).hostname}: {err}"
+                ) from err
             if allow_redirects and location and status in (301, 302, 303, 307, 308):
                 current = urljoin(current, location)
                 continue
@@ -229,14 +234,19 @@ class MiFitnessClient:
         }
         if extra_headers:
             headers.update(extra_headers)
-        async with self._http.post(
-            url,
-            data=data,
-            headers=headers,
-            allow_redirects=False,
-            timeout=aiohttp.ClientTimeout(total=30),
-        ) as resp:
-            return resp.status, await resp.text(), resp.headers.getall("Set-Cookie", [])
+        try:
+            async with self._http.post(
+                url,
+                data=data,
+                headers=headers,
+                allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as resp:
+                return resp.status, await resp.text(), resp.headers.getall("Set-Cookie", [])
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise MiApiError(
+                f"Network error requesting {urlparse(url).hostname}: {err}"
+            ) from err
 
     # ------------------------------------------------------------------ login
     async def async_login_password(
@@ -432,16 +442,21 @@ class MiFitnessClient:
         """Download captcha picture. Returns (image_bytes, ick)."""
         status, body_bytes = 0, b""
         ick = ""
-        async with self._http.get(
-            captcha_url,
-            headers={"User-Agent": USER_AGENT, "Cookie": self._cookie_header(captcha_url)},
-            timeout=aiohttp.ClientTimeout(total=30),
-        ) as resp:
-            body_bytes = await resp.read()
-            for c in resp.headers.getall("Set-Cookie", []):
-                self._set_cookie_from_header(c)
-                if c.lower().startswith("ick="):
-                    ick = c.split(";", 1)[0].split("=", 1)[1]
+        try:
+            async with self._http.get(
+                captcha_url,
+                headers={"User-Agent": USER_AGENT, "Cookie": self._cookie_header(captcha_url)},
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as resp:
+                body_bytes = await resp.read()
+                for c in resp.headers.getall("Set-Cookie", []):
+                    self._set_cookie_from_header(c)
+                    if c.lower().startswith("ick="):
+                        ick = c.split(";", 1)[0].split("=", 1)[1]
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise MiApiError(
+                f"Network error requesting {urlparse(captcha_url).hostname}: {err}"
+            ) from err
         if not body_bytes:
             raise MiAuthError("Captcha image download was empty - refresh and try again")
         if not ick:
@@ -755,18 +770,23 @@ class MiFitnessClient:
                 f"auth_key={AUTH_KEY}",
             ]
         )
-        async with self._http.post(
-            url,
-            data=urlencode(form),
-            headers={
-                "User-Agent": USER_AGENT,
-                "Cookie": cookie,
-                "Content-Type": "application/x-www-form-urlencoded",
-            },
-            timeout=aiohttp.ClientTimeout(total=30),
-        ) as resp:
-            status = resp.status
-            body = await resp.text()
+        try:
+            async with self._http.post(
+                url,
+                data=urlencode(form),
+                headers={
+                    "User-Agent": USER_AGENT,
+                    "Cookie": cookie,
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as resp:
+                status = resp.status
+                body = await resp.text()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise MiApiError(
+                f"Network error requesting {urlparse(url).hostname}: {err}"
+            ) from err
         if status in (401, 403):
             raise MiAuthError("Mi cloud rejected the session (expired)")
         if status == 429:
