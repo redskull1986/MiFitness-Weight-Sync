@@ -13,6 +13,8 @@ import json as _json
 import re
 import secrets
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
@@ -104,8 +106,8 @@ AUTH_BUSINESS_CODES = (401, 403)
 
 
 # ---------------------------------------------------------------- RC4/RC4 signing
-def rc4_skip(key: bytes, data: bytes) -> bytes:
-    """RC4 with Xiaomi's 1024-byte keystream skip."""
+def _rc4(key: bytes, data: bytes, skip: int) -> bytes:
+    """RC4; the first `skip` keystream bytes are discarded."""
     s = list(range(256))
     j = 0
     for i in range(256):
@@ -113,34 +115,23 @@ def rc4_skip(key: bytes, data: bytes) -> bytes:
         s[i], s[j] = s[j], s[i]
     out = bytearray()
     i = j = 0
-    # skip 1024 bytes of keystream
-    for _ in range(1024):
+    for n in range(skip + len(data)):
         i = (i + 1) % 256
         j = (j + s[i]) % 256
         s[i], s[j] = s[j], s[i]
-    for b in data:
-        i = (i + 1) % 256
-        j = (j + s[i]) % 256
-        s[i], s[j] = s[j], s[i]
-        out.append(b ^ s[(s[i] + s[j]) % 256])
+        if n >= skip:
+            out.append(data[n - skip] ^ s[(s[i] + s[j]) % 256])
     return bytes(out)
+
+
+def rc4_skip(key: bytes, data: bytes) -> bytes:
+    """RC4 with Xiaomi's 1024-byte keystream skip."""
+    return _rc4(key, data, 1024)
 
 
 def rc4_plain(key: bytes, data: bytes) -> bytes:
     """Standard RC4 without keystream skip (some Mi endpoints use this)."""
-    s = list(range(256))
-    j = 0
-    for i in range(256):
-        j = (j + s[i] + key[i % len(key)]) % 256
-        s[i], s[j] = s[j], s[i]
-    out = bytearray()
-    i = j = 0
-    for b in data:
-        i = (i + 1) % 256
-        j = (j + s[i]) % 256
-        s[i], s[j] = s[j], s[i]
-        out.append(b ^ s[(s[i] + s[j]) % 256])
-    return bytes(out)
+    return _rc4(key, data, 0)
 
 
 class MiFitnessClient:
@@ -167,22 +158,51 @@ class MiFitnessClient:
             store.setdefault("PassportDeviceId", dev)
 
     def _set_cookie_from_header(self, set_cookie: str) -> None:
-        first = set_cookie.split(";", 1)[0].strip()
-        if "=" not in first:
-            return
-        name, _, value = first.partition("=")
+        parts = [p.strip() for p in set_cookie.split(";")]
+        name, sep, value = parts[0].partition("=")
         name = name.strip()
-        value = value.strip().strip('"')
-        lower = set_cookie.lower()
-        if "max-age=0" in lower or value.lower() in ("", "-", "expired", "deleted", "null"):
+        if not sep or not name:
             return
+        value = value.strip().strip('"')
         domain = "xiaomi.com"
-        m = [p.strip().lower() for p in set_cookie.split(";")[1:]]
-        for p in m:
-            if p.startswith("domain="):
-                raw = p.split("=", 1)[1].lstrip(".")
-                domain = raw if raw else domain
+        delete = value.lower() in ("", "-", "expired", "deleted", "null")
+        max_age_seen = False
+        expires_in_past = False
+        for attr in parts[1:]:
+            key, _, val = attr.partition("=")
+            key = key.strip().lower()
+            val = val.strip()
+            if key == "domain":
+                domain = val.lstrip(".").lower() or domain
+            elif key == "max-age":
+                try:
+                    max_age_seen = True
+                    if int(val) <= 0:
+                        delete = True
+                except ValueError:
+                    max_age_seen = False
+            elif key == "expires":
+                try:
+                    exp = parsedate_to_datetime(val)
+                except (TypeError, ValueError):
+                    continue
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=timezone.utc)
+                expires_in_past = exp <= datetime.now(timezone.utc)
+        # Max-Age takes precedence over Expires (RFC 6265)
+        if expires_in_past and not max_age_seen:
+            delete = True
+        if delete:
+            # a deletion must remove the stored cookie, not just be ignored
+            store = self._cookies.get(domain)
+            if store is not None:
+                store.pop(name, None)
+            return
         self._cookies.setdefault(domain, {})[name] = value
+
+    def clear_challenge(self) -> None:
+        """Drop the pending login challenge (it holds the plaintext password)."""
+        self._challenge = None
 
     def _cookie_header(self, url: str) -> str:
         host = urlparse(url).hostname or ""
@@ -263,7 +283,7 @@ class MiFitnessClient:
         self._seed_device_cookies()
 
         # 1. meta login triplet (server-issued, fallback synthesized)
-        status, body, _, _ = await self._get(f"{ACCOUNT_HOST}/pass/serviceLogin?sid={SID}&_json=true")
+        _, body, _, _ = await self._get(f"{ACCOUNT_HOST}/pass/serviceLogin?sid={SID}&_json=true")
         meta = self._parse_meta(body)
         if meta is None:
             meta = {"sign": "", "qs": f"?sid={SID}&_json=true", "callback": STS_CALLBACK}
@@ -313,7 +333,7 @@ class MiFitnessClient:
             form["captCode"] = capt_code
         if meta["sign"]:
             form["_sign"] = meta["sign"]
-        status, body, _ = await self._post_form(
+        _, body, _ = await self._post_form(
             f"{ACCOUNT_HOST}/pass/serviceLoginAuth2", form
         )
         try:
@@ -404,7 +424,7 @@ class MiFitnessClient:
         if user_id:
             store["userId"] = str(user_id)
         store["passToken"] = pass_token
-        status, body, _, _ = await self._get(
+        _, body, _, _ = await self._get(
             f"{ACCOUNT_HOST}/pass/serviceLogin?sid={SID}&_json=true"
         )
         try:
@@ -419,21 +439,22 @@ class MiFitnessClient:
         region = ""
         current = url
         for _ in range(12):
-            status, body, setc, location = await self._get(current)
+            status, _, setc, location = await self._get(current)
+            # only the host is logged: the URL carries nonce/signature values
             _LOGGER.debug(
-                "STS follow: %s -> %s, cookies=%s", current[:120], status,
-                [c.split(";", 1)[0].split("=")[0] for c in setc],
+                "STS follow: host=%s -> %s, cookies=%s", urlparse(current).hostname,
+                status, [c.split(";", 1)[0].split("=")[0] for c in setc],
             )
             for c in setc:
-                if "serviceToken=" in c.split(";", 1)[0] or f"{SID}_serviceToken=" in c:
-                    first = c.split(";", 1)[0]
-                    name, _, value = first.partition("=")
-                    if value.strip():
-                        service_token = value.strip().strip('"')
+                cname, _, cvalue = c.split(";", 1)[0].partition("=")
+                cname = cname.strip()
+                if (cname == "serviceToken" or cname.endswith("_serviceToken")) and cvalue.strip():
+                    service_token = cvalue.strip().strip('"')
             qs = parse_qs(urlparse(current).query)
             if qs.get("p_ur"):
                 region = qs["p_ur"][0]
-            self._last_p_ur = region
+            if region:
+                self._last_p_ur = region
             if location and status in (301, 302, 303, 307, 308):
                 current = urljoin(current, location)
                 continue
@@ -521,7 +542,7 @@ class MiFitnessClient:
             raise MiAuthError("No verification session from Xiaomi - start a new login")
         notification = ch["notification"]
         await self._warm_verification_session(notification)
-        status, body, _ = await self._post_form(
+        _, body, _ = await self._post_form(
             f"{ACCOUNT_HOST}/identity/auth/sendEmailTicket?_dc={int(time.time() * 1000)}",
             {"retry": "0", "icode": "", "_json": "true"},
             extra_headers=self._verify_headers(notification),
@@ -544,7 +565,7 @@ class MiFitnessClient:
             raise MiAuthError("No pending login challenge - start a new login")
         notification = ch.get("notification", "")
         await self._warm_verification_session(notification)
-        status, body, setc = await self._post_form(
+        _, body, setc = await self._post_form(
             f"{ACCOUNT_HOST}/identity/auth/verifyEmail?_dc={int(time.time() * 1000)}",
             {"_flag": "8", "ticket": code.strip(), "trust": "true", "_json": "true"},
             extra_headers=self._verify_headers(notification),
@@ -603,7 +624,7 @@ class MiFitnessClient:
             try:
                 self._seed_device_cookies()
                 self._cookies.setdefault("xiaomi.com", {})["step1Token"] = step1_token
-                status, body, _ = await self._post_form(
+                _, body, _ = await self._post_form(
                     f"{ACCOUNT_HOST}/pass/loginStep2",
                     {
                         "user": user_id,
@@ -655,7 +676,7 @@ class MiFitnessClient:
         store["userId"] = user_id
         store["passToken"] = pass_token
 
-        status, body, setc, _loc0 = await self._get(
+        _, body, setc, _ = await self._get(
             f"{ACCOUNT_HOST}/pass/serviceLogin?sid={SID}&_json=true"
             f"&callback={STS_CALLBACK}&d={device_id}"
         )
@@ -706,9 +727,9 @@ class MiFitnessClient:
         if not service_token:
             _LOGGER.debug(
                 "Mi session refresh: no serviceToken. serviceLogin code=%s, "
-                "location=%s, cookies seen=%s",
+                "location host=%s, cookies seen=%s",
                 code,
-                (location or "")[:120],
+                urlparse(location).hostname if location else "",
                 [c.split(";", 1)[0].split("=")[0] for c in setc],
             )
             raise MiAuthError("Session refresh did not yield a serviceToken")

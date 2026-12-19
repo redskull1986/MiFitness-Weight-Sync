@@ -70,7 +70,6 @@
     },
     "abort": {
         "unique_id_mismatch": "The given account does not belong to the integration being re-authenticated.",
-      "reauth_entry_gone": "The linked config entry no longer exists.",
       "reauth_successful": "Sign-in was successful, the session has been renewed.",
     "already_configured": "This account is already configured."
     }

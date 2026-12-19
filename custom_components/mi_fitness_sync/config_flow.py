@@ -200,7 +200,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
         if self._captcha_url:
             try:
-                image, _ick = await self._client.async_get_captcha_image(self._captcha_url)
+                image, _ = await self._client.async_get_captcha_image(self._captcha_url)
                 image_b64 = base64.b64encode(image).decode()
             except MiAuthError:
                 errors["base"] = errors.get("base") or "captcha_fetch_failed"
@@ -271,8 +271,6 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         Use the built-in helper to resolve the entry being reauthenticated.
         """
         self._reauth_entry = self._get_reauth_entry()
-        if self._reauth_entry is None:
-            return self.async_abort(reason="reauth_entry_gone")
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -312,8 +310,25 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             },
         )
 
+    def _forget_password(self) -> None:
+        """Drop every copy of the plaintext password this flow still holds."""
+        self._form = {k: v for k, v in self._form.items() if k != CONF_PASSWORD}
+        self._pending_login = {
+            k: v for k, v in self._pending_login.items() if k != CONF_PASSWORD
+        }
+        if self._client is not None:
+            self._client.clear_challenge()
+
+    @callback
+    def async_remove(self) -> None:
+        """Flow finished, aborted or removed: do not keep the password around."""
+        self._forget_password()
+
     async def _finish_reauth_or_continue(self) -> ConfigFlowResult:
         """During reauth: store fresh credentials and reload; else continue setup."""
+        # login succeeded: the password is not needed any more (only the
+        # session credentials are stored)
+        self._forget_password()
         if self._reauth_entry is not None:
             # the reauthenticated account must stay the one the entry is
             # bound to; silently switching accounts would corrupt unique_id

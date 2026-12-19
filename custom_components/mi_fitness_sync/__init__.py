@@ -56,6 +56,8 @@ class WeightSyncController:
         self._last_uploaded: tuple[float, int] | None = None
         self._upload_count = 0
         self._debounce_cancel = None
+        self._setup_time: datetime = dt_util.utcnow()
+        self._baseline: tuple[float, datetime] | None = None
         self._pending: tuple[float, datetime, float, str | None] | None = None
         self._last_value: float | None = None
         self._last_time = 0.0
@@ -159,10 +161,11 @@ class WeightSyncController:
             self._baseline = None
             return
 
-        unit = new_state.attributes.get("unit_of_measurement")
-        override = self.entry.data.get(CONF_WEIGHT_UNIT)
-        if override and override != "auto":
-            unit = override
+        unit = self._resolve_weight_unit(
+            new_state.entity_id, new_state.attributes.get("unit_of_measurement")
+        )
+        if unit is None:
+            return
         kg = round(to_kg(value, unit), 2)
 
         now = time.monotonic()
@@ -182,6 +185,26 @@ class WeightSyncController:
         self._debounce_cancel = async_call_later(
             self.hass, UPLOAD_DELAY_SECONDS, self._async_debounced_upload
         )
+
+    def _resolve_weight_unit(self, entity_id: str, sensor_unit: str | None) -> str | None:
+        """Unit to interpret the weight value in, or None if it is unknown.
+
+        A configured unit override wins. A sensor without unit_of_measurement
+        is skipped (guessing kg could upload a wrong weight).
+        """
+        override = self.entry.data.get(CONF_WEIGHT_UNIT)
+        if override and override != "auto":
+            return override
+        unit = (sensor_unit or "").strip()
+        if not unit:
+            _LOGGER.error(
+                "Weight sensor %s has no unit_of_measurement, measurement skipped. "
+                "Give the sensor a unit or set a fixed weight unit in the "
+                "integration options",
+                entity_id,
+            )
+            return None
+        return unit
 
     @callback
     def _async_debounced_upload(self, _now: Any) -> None:
@@ -222,10 +245,11 @@ class WeightSyncController:
         if value <= 0:
             _LOGGER.warning("Manual sync: %s value must be positive", entity)
             return
-        unit = state.attributes.get("unit_of_measurement")
-        override = self.entry.data.get(CONF_WEIGHT_UNIT)
-        if override and override != "auto":
-            unit = override
+        unit = self._resolve_weight_unit(
+            entity, state.attributes.get("unit_of_measurement")
+        )
+        if unit is None:
+            return
         kg = round(to_kg(value, unit), 2)
         when = state.last_changed or dt_util.utcnow()
         raw_value, raw_unit = value, unit
@@ -308,7 +332,7 @@ class WeightSyncController:
                 detail.append(f"{key}: {value}{unit or ''} (as-is)")
             lo, hi = METRIC_BOUNDS.get(key, (0.0, float("inf")))
             if not (lo <= value <= hi):
-                _LOGGER.debug(
+                _LOGGER.warning(
                     "Skipping implausible %s reading %s%s (allowed %.0f-%.0f)",
                     key,
                     original,
