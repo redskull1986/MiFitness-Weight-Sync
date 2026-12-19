@@ -49,7 +49,12 @@ class WeightSyncController:
             async_get_clientsession(hass), entry.data["credentials"]
         )
         self._unsub = None
-        self._task: asyncio.Task | None = None
+        # uploads run strictly one after another; a running request is never
+        # cancelled (the server may already have processed it)
+        self._upload_lock = asyncio.Lock()
+        self._tasks: set[asyncio.Task] = set()
+        self._last_uploaded: tuple[float, int] | None = None
+        self._upload_count = 0
         self._debounce_cancel = None
         self._pending: tuple[float, datetime, float, str | None] | None = None
         self._last_value: float | None = None
@@ -185,11 +190,22 @@ class WeightSyncController:
             return
         kg, when, raw_value, raw_unit = self._pending
         self._pending = None
-        if self._task and not self._task.done():
-            self._task.cancel()
-        self._task = self.hass.async_create_task(
+        self._start_upload(kg, when, raw_value, raw_unit)
+
+    def _start_upload(
+        self, kg: float, when: datetime, raw_value: float | None, raw_unit: str | None
+    ) -> None:
+        task = self.hass.async_create_task(
             self._async_upload(kg, when, raw_value, raw_unit)
         )
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    @callback
+    def async_cancel_uploads(self) -> None:
+        """Cancel running and queued uploads (only used when unloading)."""
+        for task in list(self._tasks):
+            task.cancel()
 
     async def async_manual_sync(self) -> None:
         """Manually upload the current weight (used by the sync button)."""
@@ -217,11 +233,7 @@ class WeightSyncController:
         if self._debounce_cancel:
             self._debounce_cancel()
             self._debounce_cancel = None
-        if self._task and not self._task.done():
-            self._task.cancel()
-        self._task = self.hass.async_create_task(
-            self._async_upload(kg, when, raw_value, raw_unit)
-        )
+        self._start_upload(kg, when, raw_value, raw_unit)
 
     def _async_collect_extras(self) -> dict[str, tuple[float, str | None]]:
         """Read current values of the optional body-composition sensors."""
@@ -239,6 +251,26 @@ class WeightSyncController:
         return extras
 
     async def _async_upload(
+        self,
+        kg: float,
+        when: datetime,
+        raw_weight: float | None = None,
+        raw_unit: str | None = None,
+    ) -> None:
+        """Queue behind a running upload instead of cancelling it."""
+        ts = int(when.timestamp())
+        generation = self._upload_count
+        async with self._upload_lock:
+            if self._upload_count != generation and self._last_uploaded == (kg, ts):
+                _LOGGER.debug(
+                    "Skipping duplicate upload of %.2f kg (same measurement was "
+                    "just uploaded by a concurrent request)",
+                    kg,
+                )
+                return
+            await self._async_upload_locked(kg, when, raw_weight, raw_unit)
+
+    async def _async_upload_locked(
         self,
         kg: float,
         when: datetime,
@@ -330,6 +362,8 @@ class WeightSyncController:
                 return
             self._last_value = kg
             self._last_time = time.monotonic()
+            self._last_uploaded = (kg, ts)
+            self._upload_count += 1
             _LOGGER.debug("Uploaded weight %.2f kg (+%d extras) to Mi Fitness", kg, len(extras))
             if _LOGGER.isEnabledFor(logging.DEBUG):
                 weight_info = "n/a"
@@ -396,8 +430,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         controller = domain_data.pop(entry.entry_id, None)
         if controller:
             controller._stop_listening()
-            if controller._task and not controller._task.done():
-                controller._task.cancel()
+            controller.async_cancel_uploads()
         if not domain_data:
             hass.data.pop(DOMAIN, None)
     return unload_ok

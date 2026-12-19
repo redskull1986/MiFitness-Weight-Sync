@@ -61,6 +61,7 @@
     },
     "error": {
       "login_failed": "Anmeldung fehlgeschlagen: {error}",
+      "cannot_connect": "Die Mi-Cloud ist nicht erreichbar, bitte später erneut versuchen: {error}",
       "captcha_wrong": "Falscher Captcha-Code, ein neues Bild wurde geladen.",
       "captcha_fetch_failed": "Captcha-Bild konnte nicht geladen werden, bitte erneut versuchen.",
       "otp_wrong": "Verifizierung fehlgeschlagen: {error}",

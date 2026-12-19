@@ -21,7 +21,7 @@ from .const import (
     MASS_UNITS,
     REGION_LABELS,
 )
-from .mi_account import MiAuthError, MiFitnessClient, resolve_region
+from .mi_account import MiApiError, MiAuthError, MiFitnessClient, resolve_region
 
 
 def _metrics_schema(current: dict | None = None) -> dict:
@@ -122,12 +122,19 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 except MiAuthError as send_err:
                     self._last_error = str(send_err)
                     errors["base"] = "otp_send_failed"
+                except MiApiError as send_err:
+                    self._last_error = str(send_err)
+                    errors["base"] = "cannot_connect"
                 else:
                     return {}, await self.async_step_otp()
             else:
                 errors["base"] = "login_failed"
                 self._last_error = str(err)
             return errors, None
+        except MiApiError as err:
+            # network problem / cloud overloaded: not a credentials problem
+            self._last_error = str(err)
+            return {"base": "cannot_connect"}, None
         self._creds = client.creds
         self._form = login_data
         return {}, await self._finish_reauth_or_continue()
@@ -172,6 +179,9 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     except MiAuthError as send_err:
                         self._last_error = str(send_err)
                         errors["base"] = "otp_send_failed"
+                    except MiApiError as send_err:
+                        self._last_error = str(send_err)
+                        errors["base"] = "cannot_connect"
                     else:
                         return await self.async_step_otp()
                 elif err.captcha_url:
@@ -180,6 +190,9 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 else:
                     errors["base"] = "login_failed"
                     self._last_error = str(err)
+            except MiApiError as err:
+                errors["base"] = "cannot_connect"
+                self._last_error = str(err)
             else:
                 self._creds = self._client.creds
                 self._form = self._pending_login
@@ -191,6 +204,9 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 image_b64 = base64.b64encode(image).decode()
             except MiAuthError:
                 errors["base"] = errors.get("base") or "captcha_fetch_failed"
+            except MiApiError as err:
+                errors["base"] = errors.get("base") or "cannot_connect"
+                self._last_error = str(err)
 
         schema = vol.Schema({vol.Required("captcha_code"): str})
         return self.async_show_form(
@@ -217,11 +233,17 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 except MiAuthError as err:
                     errors["base"] = "otp_send_failed"
                     self._last_error = str(err)
+                except MiApiError as err:
+                    errors["base"] = "cannot_connect"
+                    self._last_error = str(err)
             else:
                 try:
                     await self._client.async_verify_otp(code)
                 except MiAuthError as err:
                     errors["base"] = "otp_wrong"
+                    self._last_error = str(err)
+                except MiApiError as err:
+                    errors["base"] = "cannot_connect"
                     self._last_error = str(err)
                 else:
                     self._creds = self._client.creds

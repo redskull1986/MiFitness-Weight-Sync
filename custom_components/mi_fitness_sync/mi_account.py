@@ -99,6 +99,9 @@ class MiApiError(Exception):
 
 _LOGGER = logging.getLogger(__name__)
 
+# business codes in the JSON body that really mean "session invalid"
+AUTH_BUSINESS_CODES = (401, 403)
+
 
 # ---------------------------------------------------------------- RC4/RC4 signing
 def rc4_skip(key: bytes, data: bytes) -> bytes:
@@ -826,7 +829,12 @@ class MiFitnessClient:
         except (TypeError, ValueError):
             code = 0
         if code not in (0,):
-            raise MiAuthError(f"Mi cloud business error (code {code}): {obj.get('message', '')}")
+            message = f"Mi cloud business error (code {code}): {obj.get('message', '')}"
+            if code in AUTH_BUSINESS_CODES:
+                raise MiAuthError(message, code=code)
+            # any other business error (validation, rate limit, ...) says
+            # nothing about the session: do not trigger a re-login for it
+            raise MiApiError(message, code=code)
         return obj
 
     # ------------------------------------------------------------------ public API

@@ -61,6 +61,7 @@
     },
     "error": {
       "login_failed": "Login failed: {error}",
+      "cannot_connect": "Could not reach the Mi cloud, try again later: {error}",
       "captcha_wrong": "Wrong captcha code, a new picture was loaded.",
       "captcha_fetch_failed": "Could not fetch the captcha picture, try again.",
       "otp_wrong": "Verification failed: {error}",
