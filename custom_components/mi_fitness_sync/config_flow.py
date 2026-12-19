@@ -142,6 +142,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
+            self._last_error = ""
             from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
             session = async_get_clientsession(self.hass)
@@ -167,6 +168,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         assert self._client is not None
         image_b64 = ""
         if user_input is not None and user_input.get("captcha_code"):
+            self._last_error = ""
             try:
                 await self._client.async_login_with_captcha(user_input["captcha_code"].strip())
             except MiAuthError as err:
@@ -224,6 +226,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         assert self._client is not None
         if user_input is not None:
+            self._last_error = ""
             code = (user_input.get("verification_code") or "").strip()
             if not code:
                 # empty submit = request a fresh code
@@ -278,6 +281,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         entry = self._reauth_entry
         errors: dict[str, str] = {}
         if user_input is not None:
+            self._last_error = ""
             from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
             session = async_get_clientsession(self.hass)

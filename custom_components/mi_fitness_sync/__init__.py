@@ -39,6 +39,8 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.BUTTON]
 
+type MiFitnessConfigEntry = ConfigEntry[WeightSyncController]
+
 class WeightSyncController:
     """Listens for weight sensor changes and uploads them to Mi Fitness."""
 
@@ -413,11 +415,11 @@ def _async_ensure_unique_id(hass: HomeAssistant, entry: ConfigEntry) -> None:
     hass.config_entries.async_update_entry(entry, unique_id=email)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: MiFitnessConfigEntry) -> bool:
     _async_ensure_unique_id(hass, entry)
     controller = WeightSyncController(hass, entry)
     await controller.async_setup()
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = controller
+    entry.runtime_data = controller
 
     # reload the entry when its options (sensor selection) change so that
     # new entity selections take effect immediately
@@ -431,8 +433,8 @@ def _without_credentials(data: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in data.items() if k != "credentials"}
 
 
-async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    controller = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+async def _async_update_listener(hass: HomeAssistant, entry: MiFitnessConfigEntry) -> None:
+    controller = getattr(entry, "runtime_data", None)
     if controller is not None:
         snapshot = getattr(controller, "_entry_snapshot", None)
         if (
@@ -447,14 +449,10 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
     await hass.config_entries.async_reload(entry.entry_id)
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: MiFitnessConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        domain_data = hass.data.get(DOMAIN, {})
-        controller = domain_data.pop(entry.entry_id, None)
-        if controller:
-            controller._stop_listening()
-            controller.async_cancel_uploads()
-        if not domain_data:
-            hass.data.pop(DOMAIN, None)
+        controller = entry.runtime_data
+        controller._stop_listening()
+        controller.async_cancel_uploads()
     return unload_ok

@@ -6,12 +6,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 
+from . import MiFitnessConfigEntry
 from .const import DOMAIN
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities
+    hass: HomeAssistant, entry: MiFitnessConfigEntry, async_add_entities
 ) -> None:
-    controller = hass.data[DOMAIN][entry.entry_id]
+    controller = entry.runtime_data
     async_add_entities([MiFitnessSyncButton(entry, controller)])
 
 

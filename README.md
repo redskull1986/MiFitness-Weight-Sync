@@ -43,6 +43,13 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
   Unterstützt werden **kg, g, lb/lbs, st (Stone) und oz**. Über die Optionen der
   Integration lässt sich die Einheit auch manuell festlegen (Standard: *auto*),
   falls der Sensor keine oder eine falsche Einheit meldet.
+  - **Keine Einheit:** Hat der Sensor kein `unit_of_measurement` und ist keine
+    Einheit fest eingestellt, wird die Messung **nicht** hochgeladen und es
+    erscheint ein Fehler im Home-Assistant-Log.
+  - **Unbekannte Einheit:** Meldet der Sensor eine Einheit, die nicht in der
+    obigen Liste steht, wird der Wert **als kg interpretiert** und unverändert
+    hochgeladen. Stimmt das nicht, bitte die Einheit in den Optionen fest
+    einstellen.
 - **Körperfett, Muskel, Wasser, Protein:** Werden in **%** erwartet. Meldet der
   Sensor eine Masseneinheit (kg/g/lb/lbs/st/oz), wird der Wert automatisch in
   Prozent des Gewichts umgerechnet.
