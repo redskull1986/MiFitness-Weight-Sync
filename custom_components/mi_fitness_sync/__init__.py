@@ -266,14 +266,33 @@ class WeightSyncController:
         extras: dict[str, tuple[float, str | None]] = {}
         for key, entity_id in self._extra_entities.items():
             state = self.hass.states.get(entity_id)
-            if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            if state is None:
+                _LOGGER.warning(
+                    "Extra sensor %s (%s) does not exist, value skipped", entity_id, key
+                )
+                continue
+            if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                _LOGGER.warning(
+                    "Extra sensor %s (%s) is %s, value skipped",
+                    entity_id, key, state.state,
+                )
                 continue
             try:
                 value = float(state.state)
             except (TypeError, ValueError):
+                _LOGGER.warning(
+                    "Extra sensor %s (%s) has a non-numeric state %r, value skipped",
+                    entity_id, key, state.state,
+                )
                 continue
-            if value > 0:
-                extras[key] = (value, state.attributes.get("unit_of_measurement"))
+            if not value > 0:
+                _LOGGER.warning(
+                    "Extra sensor %s (%s) reports %s (must be greater than 0), "
+                    "value skipped",
+                    entity_id, key, state.state,
+                )
+                continue
+            extras[key] = (value, state.attributes.get("unit_of_measurement"))
         return extras
 
     async def _async_upload(
