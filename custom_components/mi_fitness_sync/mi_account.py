@@ -101,6 +101,14 @@ class MiApiError(Exception):
 
 _LOGGER = logging.getLogger(__name__)
 
+def _as_int(value: Any, default: int) -> int:
+    """int(value), but a missing or non-numeric value yields `default`."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 # business codes in the JSON body that really mean "session invalid"
 AUTH_BUSINESS_CODES = (401, 403)
 
@@ -342,7 +350,7 @@ class MiFitnessClient:
             raise MiAuthError("serviceLoginAuth2 returned non-JSON") from err
 
     async def _handle_auth_response(self, auth: dict[str, Any], device_id: str) -> None:
-        code = int(auth.get("code", -1))
+        code = _as_int(auth.get("code"), -1)
         if code != 0:
             desc = auth.get("desc") or auth.get("description") or ""
             captcha_path = str(auth.get("captchaUrl") or "")
@@ -351,7 +359,7 @@ class MiFitnessClient:
                 raise MiAuthError(friendly_login_error(code, desc), code=code, captcha_url=url)
             raise MiAuthError(friendly_login_error(code, desc), code=code)
 
-        security_status = int(auth.get("securityStatus", 0))
+        security_status = _as_int(auth.get("securityStatus"), 0)
         notification = str(auth.get("notificationUrl") or "")
         if security_status != 0 or notification:
             if notification and not notification.startswith("http"):
@@ -551,7 +559,7 @@ class MiFitnessClient:
             obj = _json.loads(strip_json_prefix(body))
         except ValueError as err:
             raise MiAuthError("sendEmailTicket returned non-JSON") from err
-        code = int(obj.get("code", -1))
+        code = _as_int(obj.get("code"), -1)
         if code != 0:
             raise MiAuthError(
                 f"Could not send verification e-mail (code {code}): "
@@ -574,7 +582,7 @@ class MiFitnessClient:
             obj = _json.loads(strip_json_prefix(body))
         except ValueError as err:
             raise MiAuthError("verifyEmail returned non-JSON") from err
-        vcode = int(obj.get("code", -1))
+        vcode = _as_int(obj.get("code"), -1)
         if vcode != 0:
             raise MiAuthError(
                 f"Verification failed (code {vcode}): {obj.get('desc') or obj.get('description') or ''}"
@@ -639,7 +647,7 @@ class MiFitnessClient:
                     },
                 )
                 obj2 = _json.loads(strip_json_prefix(body))
-                if int(obj2.get("code", -1)) == 0:
+                if _as_int(obj2.get("code"), -1) == 0:
                     await self._exchange_location(obj2, ch["deviceId"])
                     self._challenge = None
                     return
@@ -684,12 +692,12 @@ class MiFitnessClient:
             obj = _json.loads(strip_json_prefix(body))
         except ValueError as err:
             raise MiAuthError("Session refresh returned non-JSON") from err
-        code = int(obj.get("code", -1))
+        code = _as_int(obj.get("code"), -1)
         if code not in (0,):
             if code == 70016:
                 raise MiAuthError("Saved Mi session was rejected - sign in again", code=code)
             raise MiAuthError(friendly_login_error(code, str(obj.get("desc", ""))), code=code)
-        if int(obj.get("securityStatus", 0)) != 0:
+        if _as_int(obj.get("securityStatus"), 0) != 0:
             raise MiAuthError("Xiaomi requires re-verification to renew the session")
 
         ssecurity = str(obj.get("ssecurity") or "")
@@ -844,11 +852,15 @@ class MiFitnessClient:
                 if body.startswith("<") or "login" in body.lower():
                     raise MiAuthError("Session may be expired (undecryptable response)")
                 raise MiApiError("Failed to decrypt Mi response")
-        code = obj.get("code", 0)
+        if not isinstance(obj, dict):
+            raise MiApiError(f"Unexpected Mi cloud response format ({type(obj).__name__})")
+        raw_code = obj.get("code", 0)
         try:
-            code = int(code)
+            code = int(raw_code)
         except (TypeError, ValueError):
-            code = 0
+            # a non-numeric code is not "success": report it instead of
+            # silently treating the call as OK
+            raise MiApiError(f"Mi cloud returned a non-numeric code {raw_code!r}") from None
         if code not in (0,):
             message = f"Mi cloud business error (code {code}): {obj.get('message', '')}"
             if code in AUTH_BUSINESS_CODES:

@@ -400,8 +400,30 @@ class WeightSyncController:
                 continue
             # Mi's *_rate keys expect PERCENTAGES (Mi derives the kg display
             # from weight itself). Convert mass-based sensor readings to %.
-            is_mass_unit = (unit or "").strip().lower() in MASS_UNITS
+            unit_name = (unit or "").strip()
+            is_mass_unit = unit_name.lower() in MASS_UNITS
             original = value
+            # only % (or no unit) and mass units make sense for the rate
+            # metrics, only mass units (or no unit) for bone mass; anything
+            # else (kcal, points, ...) would be uploaded as a wrong value
+            if not is_mass_unit and (
+                (key in RATE_METRICS and unit_name not in ("", "%"))
+                or (key == "bone" and unit_name != "")
+            ):
+                expected = (
+                    f"% or a mass unit ({', '.join(MASS_UNITS)})"
+                    if key in RATE_METRICS
+                    else f"a mass unit ({', '.join(MASS_UNITS)})"
+                )
+                _LOGGER.warning(
+                    "Skipping %s reading %s: unit '%s' is not supported (expected %s)",
+                    key,
+                    original,
+                    unit_name,
+                    expected,
+                )
+                detail.append(f"{key}: {original}{unit_name} -> SKIPPED (unsupported unit)")
+                continue
             if key in RATE_METRICS and is_mass_unit:
                 if kg > 0:
                     value = round(to_kg(value, unit) / kg * 100, 1)
