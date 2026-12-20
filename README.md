@@ -1,5 +1,7 @@
 # Mi Fitness Weight Sync
 
+🇩🇪 Deutsch · [🇬🇧 English](#english)
+
 Home-Assistant-Custom-Integration, die neue Gewichtswerte aus einem vorhandenen
 HA-Sensor automatisch in die Xiaomi-Cloud (Mi Fitness / Mi Health) hochlädt.
 Optional werden zusätzliche Körperwerte (Körperfett, Muskelanteil, Wasser,
@@ -26,14 +28,18 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
 - **„Jetzt synchronisieren“-Button:** Synchronisiert den letzten Wert sofort,
   ohne Debounce.
 - **Kein Fehl-Sync beim Neustart:** Werte, die vor dem HA-Start zuletzt geändert
-  wurden, werden nicht erneut hochgeladen.
+  wurden, werden nicht erneut hochgeladen. Kommt der Sensor in den ersten
+  10 Minuten nach dem Start aus `unavailable`/`unknown` zurück, wird sein Wert
+  ebenfalls nicht hochgeladen, wenn er dem zuletzt bekannten Gewicht entspricht
+  (oder noch kein früheres Gewicht bekannt ist). Ein deutlich anderes Gewicht
+  wird normal synchronisiert.
 - **Konfigurierbar per UI:** Login (E-Mail/Passwort/Region, Captcha + E-Mail-OTP)
   und Sensorauswahl erfolgen komplett über den Config-Flow; Änderungen an den
   Optionen laden die Integration automatisch neu.
 
 ## Anforderungen
 
-- Home Assistant **2024.11 oder neuer**
+- Home Assistant **2024.11.0 oder neuer**
 - Ein HACS-fähiges Setup für die Installation (siehe unten)
 
 ## Einheiten
@@ -106,5 +112,123 @@ Das Protokoll basiert auf den Reverse-Engineering-Ergebnissen dieser Projekte:
 - [mihealth-api](https://github.com/Aaron-gx/mihealth-api) (cloud_api.py, API.md — RC4-drop-1024, Signatur, Fitness-Endpunkt)
 
 ## Lizenz
+
+[MIT](LICENSE) — redskull1986
+
+---
+
+<a id="english"></a>
+
+# Mi Fitness Weight Sync (English)
+
+[🇩🇪 Deutsch](#mi-fitness-weight-sync) · 🇬🇧 English
+
+Home Assistant custom integration that automatically uploads new weight values
+from an existing HA sensor to the Xiaomi cloud (Mi Fitness / Mi Health).
+Optionally, additional body values (body fat, muscle, water, protein, visceral
+fat, bone mass) are uploaded as well.
+
+## Features
+
+- **Automatic sync:** New values of the weight sensor are uploaded to the Mi
+  Fitness cloud after a short debounce (10 s) — the same behaviour as entering
+  a value manually in the Mi Fitness app, including timestamp and time zone.
+- **Optional metrics:** Up to 6 additional sensors (entities) can be configured
+  in the config flow or in the options:
+
+  | HA sensor              | Expected unit            | Cloud field     |
+  | ---------------------- | ------------------------ | --------------- |
+  | Body fat (`fat`)       | % (auto conversion)      | `body_fat_rate` |
+  | Muscle (`muscle`)      | % (auto conversion)      | `muscle_rate`   |
+  | Water (`water`)        | % (auto conversion)      | `water_rate`    |
+  | Protein (`protein`)    | % (auto conversion)      | `protein_rate`  |
+  | Visceral fat           | Level (as is)            | `visceral_fat`  |
+  | Bone mass (`bone`)     | kg (auto conversion)     | `bone_mass`     |
+
+- **"Sync now" button:** Syncs the latest value immediately, without debounce.
+- **No false sync on restart:** Values that were last changed before Home
+  Assistant started are not uploaded again. If the sensor comes back from
+  `unavailable`/`unknown` within the first 10 minutes after startup, its value
+  is not uploaded either when it equals the last known weight (or when no
+  earlier weight is known yet). A clearly different weight is synced normally.
+- **Configurable via UI:** Login (email/password/region, captcha + email OTP)
+  and sensor selection are done entirely in the config flow; changes to the
+  options reload the integration automatically.
+
+## Requirements
+
+- Home Assistant **2024.11.0 or newer**
+- A HACS-capable setup for installation (see below)
+
+## Units
+
+- **Weight sensor:** The unit is read automatically from the sensor's
+  `unit_of_measurement` attribute and converted to kg. Supported units are
+  **kg, g, lb/lbs, st (stone) and oz**. In the integration options the unit can
+  also be set manually (default: *auto*), in case the sensor reports no unit or
+  a wrong one.
+  - **No unit:** If the sensor has no `unit_of_measurement` and no unit is set
+    manually, the measurement is **not** uploaded and an error is written to the
+    Home Assistant log.
+  - **Unknown unit:** If the sensor reports a unit that is not in the list
+    above, the value is **interpreted as kg** and uploaded unchanged. If that is
+    wrong, please set the unit manually in the options.
+- **Body fat, muscle, water, protein:** Expected in **%**. If the sensor reports
+  a mass unit (kg/g/lb/lbs/st/oz), the value is converted automatically to a
+  percentage of the body weight.
+- **Bone mass:** Expected in **kg**; other mass units are converted
+  automatically.
+- **Visceral fat:** A level value, no conversion.
+
+## Installation
+
+### HACS (recommended)
+
+1. HACS → Integrations → ⋮ → **Add custom repository**
+2. Repository: `redskull1986/MiFitness-Weight-Sync`, category: **Integration**
+3. Download "Mi Fitness Weight Sync" and restart Home Assistant
+
+### Manual
+
+Copy the folder `custom_components/mi_fitness_sync` into the
+`config/custom_components/` folder of your HA installation and restart Home
+Assistant.
+
+## Setup
+
+1. **Settings → Devices & services → Add integration → Mi Fitness Weight Sync**
+2. Sign in with your Xiaomi / Mi Fitness account (email, password, region — for
+   Germany use the region `de`).
+3. Enter the captcha and the confirmation code sent by email.
+   (If the code field is submitted empty, a new code is requested.)
+4. Select the weight sensor and, optionally, the additional metric sensors.
+
+The values then appear in the Mi Fitness app like manually entered
+measurements.
+
+## Troubleshooting
+
+- Enable debug logging:
+  ```yaml
+  logger:
+    logs:
+      custom_components.mi_fitness_sync: debug
+  ```
+- For login problems (captcha/OTP) simply start the process again; the account
+  should ideally already be set up in the Mi Fitness app.
+
+## AI usage
+
+This integration was created entirely with the help of AI (mistral.ai, later
+additionally claude.ai). Use it at your own risk (possible account blocks etc.).
+
+## Credits & sources
+
+The protocol is based on the reverse-engineering results of these projects:
+
+- [better-mi-fitness-sync](https://github.com/ilyasaftr/better-mi-fitness-sync) (Miclient: MiAuth, PassportSts, MiCloudSigner, MiDataClient)
+- [mihealth-api](https://github.com/Aaron-gx/mihealth-api) (cloud_api.py, API.md — RC4-drop-1024, signature, fitness endpoint)
+
+## License
 
 [MIT](LICENSE) — redskull1986
