@@ -95,7 +95,7 @@ Messungen.
 
 ## KI Nutzung
 
-Diese Integration ist vollständig mit KI Hilfe erstellt worden (mistral.ai).
+Diese Integration ist vollständig mit KI Hilfe erstellt worden (mistral.ai später zusätzlich claude.ai).
 Die Nutzung passiert auf eigene Gefahr (mögliche Kontosperrungen etc.)
 
 ## Credits & Quellen
