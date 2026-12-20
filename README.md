@@ -58,9 +58,12 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
     einstellen.
 - **Körperfett, Muskel, Wasser, Protein:** Werden in **%** erwartet. Meldet der
   Sensor eine Masseneinheit (kg/g/lb/lbs/st/oz), wird der Wert automatisch in
-  Prozent des Gewichts umgerechnet.
+  Prozent des Gewichts umgerechnet. Sensoren ohne Einheit werden unverändert
+  übernommen; **fremde Einheiten** (z. B. `kcal`) werden **übersprungen** und
+  als Warnung im Log gemeldet.
 - **Knochenmasse:** Wird in **kg** erwartet; andere Masseneinheiten werden
-  automatisch umgerechnet.
+  automatisch umgerechnet. Fremde Einheiten (z. B. `%`, `kcal`) werden
+  übersprungen und im Log gemeldet.
 - **Viszerales Fett:** Ein Level-Wert, keine Umrechnung.
 
 ## Installation
@@ -175,9 +178,12 @@ fat, bone mass) are uploaded as well.
     wrong, please set the unit manually in the options.
 - **Body fat, muscle, water, protein:** Expected in **%**. If the sensor reports
   a mass unit (kg/g/lb/lbs/st/oz), the value is converted automatically to a
-  percentage of the body weight.
+  percentage of the body weight. Sensors without a unit are taken as they are;
+  **foreign units** (e.g. `kcal`) are **skipped** and reported as a warning in
+  the log.
 - **Bone mass:** Expected in **kg**; other mass units are converted
-  automatically.
+  automatically. Foreign units (e.g. `%`, `kcal`) are skipped and reported in
+  the log.
 - **Visceral fat:** A level value, no conversion.
 
 ## Installation
