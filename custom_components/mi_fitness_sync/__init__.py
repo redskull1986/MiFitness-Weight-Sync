@@ -18,7 +18,7 @@ from homeassistant.util import dt as dt_util
 
 from homeassistant.helpers.event import (
     async_call_later,
-    async_track_state_changed_event,
+    async_track_state_change_event,
 )
 
 from .const import (
@@ -124,7 +124,7 @@ class WeightSyncController:
             except (TypeError, ValueError):
                 self._baseline = None
 
-        self._unsub = async_track_state_changed_event(
+        self._unsub = async_track_state_change_event(
             self.hass, [entity], self._on_state_changed
         )
         self.entry.async_on_unload(self._stop_listening)
