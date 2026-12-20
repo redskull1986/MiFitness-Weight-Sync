@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Mi Fitness login",
-        "description": "![logo](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1NiIgaGVpZ2h0PSI1NiIgdmlld0JveD0iMCAwIDEyOCAxMjgiPjxkZWZzPjxsaW5lYXJHcmFkaWVudCBpZD0iZyIgeDE9IjAiIHkxPSIwIiB4Mj0iMSIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2ZmOGEzZCIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2ZmNWUzYSIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxyZWN0IHg9IjgiIHk9IjgiIHdpZHRoPSIxMTIiIGhlaWdodD0iMTEyIiByeD0iMjgiIGZpbGw9InVybCgjZykiLz48Y2lyY2xlIGN4PSI2NCIgY3k9IjU4IiByPSIzNCIgZmlsbD0iI2ZmZiIgb3BhY2l0eT0iMC45NSIvPjxwYXRoIGQ9Ik02NCAzMGEyOCAyOCAwIDAgMSAyOCAyOGgtOGEyMCAyMCAwIDAgMC0yMC0yMHoiIGZpbGw9IiNmZjVlM2EiIG9wYWNpdHk9IjAuMzUiLz48cmVjdCB4PSI2MCIgeT0iNDQiIHdpZHRoPSI4IiBoZWlnaHQ9IjIwIiByeD0iNCIgZmlsbD0iIzMzMyIvPjxjaXJjbGUgY3g9IjY0IiBjeT0iNDQiIHI9IjYiIGZpbGw9IiMzMzMiLz48cmVjdCB4PSIzNiIgeT0iODgiIHdpZHRoPSI1NiIgaGVpZ2h0PSIxMCIgcng9IjUiIGZpbGw9IiNmZmYiIG9wYWNpdHk9IjAuOSIvPjx0ZXh0IHg9IjY0IiB5PSI5NyIgZm9udC1mYW1pbHk9IkFyaWFsLCBzYW5zLXNlcmlmIiBmb250LXNpemU9IjkiIGZvbnQtd2VpZ2h0PSJib2xkIiBmaWxsPSIjZmY1ZTNhIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5NSSBTWU5DPC90ZXh0Pjwvc3ZnPgo=) Sign in with your Xiaomi account (the one used by Mi Fitness / the Mi Wear app).",
+        "description": "![logo](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MjAiIGhlaWdodD0iMjI0IiB2aWV3Qm94PSIwIDAgNTIwIDIyNCI+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTQ4IDApIHNjYWxlKDEuNzUpIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNmZjhhM2QiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNmZjVlM2EiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cmVjdCB4PSI4IiB5PSI4IiB3aWR0aD0iMTEyIiBoZWlnaHQ9IjExMiIgcng9IjI4IiBmaWxsPSJ1cmwoI2cpIi8+PGNpcmNsZSBjeD0iNjQiIGN5PSI1OCIgcj0iMzQiIGZpbGw9IiNmZmYiIG9wYWNpdHk9IjAuOTUiLz48cGF0aCBkPSJNNjQgMzBhMjggMjggMCAwIDEgMjggMjhoLThhMjAgMjAgMCAwIDAtMjAtMjB6IiBmaWxsPSIjZmY1ZTNhIiBvcGFjaXR5PSIwLjM1Ii8+PHJlY3QgeD0iNjAiIHk9IjQ0IiB3aWR0aD0iOCIgaGVpZ2h0PSIyMCIgcng9IjQiIGZpbGw9IiMzMzMiLz48Y2lyY2xlIGN4PSI2NCIgY3k9IjQ0IiByPSI2IiBmaWxsPSIjMzMzIi8+PHJlY3QgeD0iMzYiIHk9Ijg4IiB3aWR0aD0iNTYiIGhlaWdodD0iMTAiIHJ4PSI1IiBmaWxsPSIjZmZmIiBvcGFjaXR5PSIwLjkiLz48dGV4dCB4PSI2NCIgeT0iOTciIGZvbnQtZmFtaWx5PSJBcmlhbCwgc2Fucy1zZXJpZiIgZm9udC1zaXplPSI5IiBmb250LXdlaWdodD0iYm9sZCIgZmlsbD0iI2ZmNWUzYSIgdGV4dC1hbmNob3I9Im1pZGRsZSI+TUkgU1lOQzwvdGV4dD48L2c+PC9zdmc+)\n\nSign in with your Xiaomi account (the one used by Mi Fitness / the Mi Wear app).",
         "data": {
           "email": "E-mail address",
           "password": "Password",
@@ -20,7 +20,7 @@
       },
       "metrics": {
         "title": "Optional body values",
-        "description": "Optionally select sensors for additional body values. Their current readings are uploaded together with each weight. Body fat, muscle, water and protein are expected in % (kg sensors are converted automatically); visceral fat is a level, bone mass in kg. All fields can be left empty.",
+        "description": "Optionally select sensors for additional body values. Their current readings are uploaded together with each weight. Body fat, muscle, water and protein are expected in % (sensors reporting a mass unit - kg, g, lb, st or oz - are converted to % of your weight automatically); visceral fat is a level, bone mass is expected in kg (other mass units are converted automatically). All fields can be left empty.",
         "data": {
           "fat": "Body fat sensor",
           "muscle": "Muscle mass sensor",
@@ -61,6 +61,7 @@
     },
     "error": {
       "login_failed": "Login failed: {error}",
+      "cannot_connect": "Could not reach the Mi cloud, try again later: {error}",
       "captcha_wrong": "Wrong captcha code, a new picture was loaded.",
       "captcha_fetch_failed": "Could not fetch the captcha picture, try again.",
       "otp_wrong": "Verification failed: {error}",
@@ -68,7 +69,7 @@
       "otp_resent": "A new verification code was sent."
     },
     "abort": {
-        "reauth_entry_gone": "The linked config entry no longer exists.",
+        "unique_id_mismatch": "The given account does not belong to the integration being re-authenticated.",
       "reauth_successful": "Sign-in was successful, the session has been renewed.",
     "already_configured": "This account is already configured."
     }

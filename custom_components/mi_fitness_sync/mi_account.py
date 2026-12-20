@@ -10,10 +10,11 @@ import base64
 import hashlib
 import logging
 import json as _json
-import random
 import re
 import secrets
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
@@ -85,12 +86,28 @@ class MiAuthError(Exception):
         self.needs_verification = needs_verification
 
 
+class MiApiError(Exception):
+    """Mi cloud API/transport error (rate limit, 5xx, ...) - NOT an auth problem.
+
+    Raising this instead of MiAuthError keeps the integration from starting
+    a full re-login when the tokens are still valid and the cloud is only
+    overloaded or briefly unreachable.
+    """
+
+    def __init__(self, message: str, code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 _LOGGER = logging.getLogger(__name__)
+
+# business codes in the JSON body that really mean "session invalid"
+AUTH_BUSINESS_CODES = (401, 403)
 
 
 # ---------------------------------------------------------------- RC4/RC4 signing
-def rc4_skip(key: bytes, data: bytes) -> bytes:
-    """RC4 with Xiaomi's 1024-byte keystream skip."""
+def _rc4(key: bytes, data: bytes, skip: int) -> bytes:
+    """RC4; the first `skip` keystream bytes are discarded."""
     s = list(range(256))
     j = 0
     for i in range(256):
@@ -98,34 +115,23 @@ def rc4_skip(key: bytes, data: bytes) -> bytes:
         s[i], s[j] = s[j], s[i]
     out = bytearray()
     i = j = 0
-    # skip 1024 bytes of keystream
-    for _ in range(1024):
+    for n in range(skip + len(data)):
         i = (i + 1) % 256
         j = (j + s[i]) % 256
         s[i], s[j] = s[j], s[i]
-    for b in data:
-        i = (i + 1) % 256
-        j = (j + s[i]) % 256
-        s[i], s[j] = s[j], s[i]
-        out.append(b ^ s[(s[i] + s[j]) % 256])
+        if n >= skip:
+            out.append(data[n - skip] ^ s[(s[i] + s[j]) % 256])
     return bytes(out)
+
+
+def rc4_skip(key: bytes, data: bytes) -> bytes:
+    """RC4 with Xiaomi's 1024-byte keystream skip."""
+    return _rc4(key, data, 1024)
 
 
 def rc4_plain(key: bytes, data: bytes) -> bytes:
     """Standard RC4 without keystream skip (some Mi endpoints use this)."""
-    s = list(range(256))
-    j = 0
-    for i in range(256):
-        j = (j + s[i] + key[i % len(key)]) % 256
-        s[i], s[j] = s[j], s[i]
-    out = bytearray()
-    i = j = 0
-    for b in data:
-        i = (i + 1) % 256
-        j = (j + s[i]) % 256
-        s[i], s[j] = s[j], s[i]
-        out.append(b ^ s[(s[i] + s[j]) % 256])
-    return bytes(out)
+    return _rc4(key, data, 0)
 
 
 class MiFitnessClient:
@@ -137,6 +143,9 @@ class MiFitnessClient:
         # per-domain cookie store: {domain_suffix: {name: value}}
         self._cookies: dict[str, dict[str, str]] = {}
         self._challenge: dict[str, Any] | None = None
+        # per-instance state (must not live on the class)
+        self._last_p_ur: str = ""
+        self._verify_page_url: str = ""
 
     # ------------------------------------------------------------------ cookies
     def _seed_device_cookies(self) -> None:
@@ -149,22 +158,51 @@ class MiFitnessClient:
             store.setdefault("PassportDeviceId", dev)
 
     def _set_cookie_from_header(self, set_cookie: str) -> None:
-        first = set_cookie.split(";", 1)[0].strip()
-        if "=" not in first:
-            return
-        name, _, value = first.partition("=")
+        parts = [p.strip() for p in set_cookie.split(";")]
+        name, sep, value = parts[0].partition("=")
         name = name.strip()
-        value = value.strip().strip('"')
-        lower = set_cookie.lower()
-        if "max-age=0" in lower or value.lower() in ("", "-", "expired", "deleted", "null"):
+        if not sep or not name:
             return
+        value = value.strip().strip('"')
         domain = "xiaomi.com"
-        m = [p.strip().lower() for p in set_cookie.split(";")[1:]]
-        for p in m:
-            if p.startswith("domain="):
-                raw = p.split("=", 1)[1].lstrip(".")
-                domain = raw if raw else domain
+        delete = value.lower() in ("", "-", "expired", "deleted", "null")
+        max_age_seen = False
+        expires_in_past = False
+        for attr in parts[1:]:
+            key, _, val = attr.partition("=")
+            key = key.strip().lower()
+            val = val.strip()
+            if key == "domain":
+                domain = val.lstrip(".").lower() or domain
+            elif key == "max-age":
+                try:
+                    max_age_seen = True
+                    if int(val) <= 0:
+                        delete = True
+                except ValueError:
+                    max_age_seen = False
+            elif key == "expires":
+                try:
+                    exp = parsedate_to_datetime(val)
+                except (TypeError, ValueError):
+                    continue
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=timezone.utc)
+                expires_in_past = exp <= datetime.now(timezone.utc)
+        # Max-Age takes precedence over Expires (RFC 6265)
+        if expires_in_past and not max_age_seen:
+            delete = True
+        if delete:
+            # a deletion must remove the stored cookie, not just be ignored
+            store = self._cookies.get(domain)
+            if store is not None:
+                store.pop(name, None)
+            return
         self._cookies.setdefault(domain, {})[name] = value
+
+    def clear_challenge(self) -> None:
+        """Drop the pending login challenge (it holds the plaintext password)."""
+        self._challenge = None
 
     def _cookie_header(self, url: str) -> str:
         host = urlparse(url).hostname or ""
@@ -184,21 +222,26 @@ class MiFitnessClient:
         status, body, setc, location = 0, "", [], None
         current = url
         for _ in range(max_redirects + 1):
-            async with self._http.get(
-                current,
-                headers={
-                    "User-Agent": USER_AGENT,
-                    "Cookie": self._cookie_header(current),
-                },
-                allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(total=30),
-            ) as resp:
-                status = resp.status
-                body = await resp.text()
-                setc = resp.headers.getall("Set-Cookie", [])
-                for c in setc:
-                    self._set_cookie_from_header(c)
-                location = resp.headers.get("Location")
+            try:
+                async with self._http.get(
+                    current,
+                    headers={
+                        "User-Agent": USER_AGENT,
+                        "Cookie": self._cookie_header(current),
+                    },
+                    allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(total=30),
+                ) as resp:
+                    status = resp.status
+                    body = await resp.text()
+                    setc = resp.headers.getall("Set-Cookie", [])
+                    for c in setc:
+                        self._set_cookie_from_header(c)
+                    location = resp.headers.get("Location")
+            except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+                raise MiApiError(
+                    f"Network error requesting {urlparse(current).hostname}: {err}"
+                ) from err
             if allow_redirects and location and status in (301, 302, 303, 307, 308):
                 current = urljoin(current, location)
                 continue
@@ -216,14 +259,19 @@ class MiFitnessClient:
         }
         if extra_headers:
             headers.update(extra_headers)
-        async with self._http.post(
-            url,
-            data=data,
-            headers=headers,
-            allow_redirects=False,
-            timeout=aiohttp.ClientTimeout(total=30),
-        ) as resp:
-            return resp.status, await resp.text(), resp.headers.getall("Set-Cookie", [])
+        try:
+            async with self._http.post(
+                url,
+                data=data,
+                headers=headers,
+                allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as resp:
+                return resp.status, await resp.text(), resp.headers.getall("Set-Cookie", [])
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise MiApiError(
+                f"Network error requesting {urlparse(url).hostname}: {err}"
+            ) from err
 
     # ------------------------------------------------------------------ login
     async def async_login_password(
@@ -235,7 +283,7 @@ class MiFitnessClient:
         self._seed_device_cookies()
 
         # 1. meta login triplet (server-issued, fallback synthesized)
-        status, body, _, _ = await self._get(f"{ACCOUNT_HOST}/pass/serviceLogin?sid={SID}&_json=true")
+        _, body, _, _ = await self._get(f"{ACCOUNT_HOST}/pass/serviceLogin?sid={SID}&_json=true")
         meta = self._parse_meta(body)
         if meta is None:
             meta = {"sign": "", "qs": f"?sid={SID}&_json=true", "callback": STS_CALLBACK}
@@ -285,7 +333,7 @@ class MiFitnessClient:
             form["captCode"] = capt_code
         if meta["sign"]:
             form["_sign"] = meta["sign"]
-        status, body, _ = await self._post_form(
+        _, body, _ = await self._post_form(
             f"{ACCOUNT_HOST}/pass/serviceLoginAuth2", form
         )
         try:
@@ -376,7 +424,7 @@ class MiFitnessClient:
         if user_id:
             store["userId"] = str(user_id)
         store["passToken"] = pass_token
-        status, body, _, _ = await self._get(
+        _, body, _, _ = await self._get(
             f"{ACCOUNT_HOST}/pass/serviceLogin?sid={SID}&_json=true"
         )
         try:
@@ -391,44 +439,48 @@ class MiFitnessClient:
         region = ""
         current = url
         for _ in range(12):
-            status, body, setc, location = await self._get(current)
+            status, _, setc, location = await self._get(current)
+            # only the host is logged: the URL carries nonce/signature values
             _LOGGER.debug(
-                "STS follow: %s -> %s, cookies=%s", current[:120], status,
-                [c.split(";", 1)[0].split("=")[0] for c in setc],
+                "STS follow: host=%s -> %s, cookies=%s", urlparse(current).hostname,
+                status, [c.split(";", 1)[0].split("=")[0] for c in setc],
             )
             for c in setc:
-                if "serviceToken=" in c.split(";", 1)[0] or f"{SID}_serviceToken=" in c:
-                    first = c.split(";", 1)[0]
-                    name, _, value = first.partition("=")
-                    if value.strip():
-                        service_token = value.strip().strip('"')
+                cname, _, cvalue = c.split(";", 1)[0].partition("=")
+                cname = cname.strip()
+                if (cname == "serviceToken" or cname.endswith("_serviceToken")) and cvalue.strip():
+                    service_token = cvalue.strip().strip('"')
             qs = parse_qs(urlparse(current).query)
             if qs.get("p_ur"):
                 region = qs["p_ur"][0]
-            self._last_p_ur = region
+            if region:
+                self._last_p_ur = region
             if location and status in (301, 302, 303, 307, 308):
                 current = urljoin(current, location)
                 continue
             break
         return service_token, region
 
-    _last_p_ur = ""
-
     # ----------------------------------------------------------------- captcha
     async def async_get_captcha_image(self, captcha_url: str) -> tuple[bytes, str]:
         """Download captcha picture. Returns (image_bytes, ick)."""
-        status, body_bytes = 0, b""
+        body_bytes = b""
         ick = ""
-        async with self._http.get(
-            captcha_url,
-            headers={"User-Agent": USER_AGENT, "Cookie": self._cookie_header(captcha_url)},
-            timeout=aiohttp.ClientTimeout(total=30),
-        ) as resp:
-            body_bytes = await resp.read()
-            for c in resp.headers.getall("Set-Cookie", []):
-                self._set_cookie_from_header(c)
-                if c.lower().startswith("ick="):
-                    ick = c.split(";", 1)[0].split("=", 1)[1]
+        try:
+            async with self._http.get(
+                captcha_url,
+                headers={"User-Agent": USER_AGENT, "Cookie": self._cookie_header(captcha_url)},
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as resp:
+                body_bytes = await resp.read()
+                for c in resp.headers.getall("Set-Cookie", []):
+                    self._set_cookie_from_header(c)
+                    if c.lower().startswith("ick="):
+                        ick = c.split(";", 1)[0].split("=", 1)[1]
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise MiApiError(
+                f"Network error requesting {urlparse(captcha_url).hostname}: {err}"
+            ) from err
         if not body_bytes:
             raise MiAuthError("Captcha image download was empty - refresh and try again")
         if not ick:
@@ -448,8 +500,6 @@ class MiFitnessClient:
         await self._handle_auth_response(auth, ch["deviceId"])
 
     # --------------------------------------------------------------------- OTP
-    _verify_page_url = ""
-
     @staticmethod
     def _parse_context(url: str) -> str:
         m = re.search(r"[?&]context=([^&]+)", url or "")
@@ -492,7 +542,7 @@ class MiFitnessClient:
             raise MiAuthError("No verification session from Xiaomi - start a new login")
         notification = ch["notification"]
         await self._warm_verification_session(notification)
-        status, body, _ = await self._post_form(
+        _, body, _ = await self._post_form(
             f"{ACCOUNT_HOST}/identity/auth/sendEmailTicket?_dc={int(time.time() * 1000)}",
             {"retry": "0", "icode": "", "_json": "true"},
             extra_headers=self._verify_headers(notification),
@@ -515,7 +565,7 @@ class MiFitnessClient:
             raise MiAuthError("No pending login challenge - start a new login")
         notification = ch.get("notification", "")
         await self._warm_verification_session(notification)
-        status, body, setc = await self._post_form(
+        _, body, setc = await self._post_form(
             f"{ACCOUNT_HOST}/identity/auth/verifyEmail?_dc={int(time.time() * 1000)}",
             {"_flag": "8", "ticket": code.strip(), "trust": "true", "_json": "true"},
             extra_headers=self._verify_headers(notification),
@@ -574,7 +624,7 @@ class MiFitnessClient:
             try:
                 self._seed_device_cookies()
                 self._cookies.setdefault("xiaomi.com", {})["step1Token"] = step1_token
-                status, body, _ = await self._post_form(
+                _, body, _ = await self._post_form(
                     f"{ACCOUNT_HOST}/pass/loginStep2",
                     {
                         "user": user_id,
@@ -626,7 +676,7 @@ class MiFitnessClient:
         store["userId"] = user_id
         store["passToken"] = pass_token
 
-        status, body, setc, _loc0 = await self._get(
+        _, body, setc, _ = await self._get(
             f"{ACCOUNT_HOST}/pass/serviceLogin?sid={SID}&_json=true"
             f"&callback={STS_CALLBACK}&d={device_id}"
         )
@@ -677,9 +727,9 @@ class MiFitnessClient:
         if not service_token:
             _LOGGER.debug(
                 "Mi session refresh: no serviceToken. serviceLogin code=%s, "
-                "location=%s, cookies seen=%s",
+                "location host=%s, cookies seen=%s",
                 code,
-                (location or "")[:120],
+                urlparse(location).hostname if location else "",
                 [c.split(";", 1)[0].split("=")[0] for c in setc],
             )
             raise MiAuthError("Session refresh did not yield a serviceToken")
@@ -693,7 +743,9 @@ class MiFitnessClient:
         self._seed_device_cookies()
 
     # ------------------------------------------------------------- encrypted API
-    def _build_encrypted_form(self, path: str, plaintext: str) -> dict[str, str]:
+    def _build_encrypted_form(
+        self, path: str, plaintext: str
+    ) -> tuple[dict[str, str], str]:
         ssecurity = self.creds["ssecurity"]
         minutes = int(time.time() / 60) & 0xFFFFFFFF
         nonce_bytes = secrets.token_bytes(8) + minutes.to_bytes(4, "big")
@@ -742,24 +794,29 @@ class MiFitnessClient:
                 f"auth_key={AUTH_KEY}",
             ]
         )
-        async with self._http.post(
-            url,
-            data=urlencode(form),
-            headers={
-                "User-Agent": USER_AGENT,
-                "Cookie": cookie,
-                "Content-Type": "application/x-www-form-urlencoded",
-            },
-            timeout=aiohttp.ClientTimeout(total=30),
-        ) as resp:
-            status = resp.status
-            body = await resp.text()
+        try:
+            async with self._http.post(
+                url,
+                data=urlencode(form),
+                headers={
+                    "User-Agent": USER_AGENT,
+                    "Cookie": cookie,
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as resp:
+                status = resp.status
+                body = await resp.text()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise MiApiError(
+                f"Network error requesting {urlparse(url).hostname}: {err}"
+            ) from err
         if status in (401, 403):
             raise MiAuthError("Mi cloud rejected the session (expired)")
         if status == 429:
-            raise MiAuthError("Mi cloud rate limit (HTTP 429)")
+            raise MiApiError("Mi cloud rate limit (HTTP 429)", code=429)
         if status < 200 or status > 299:
-            raise MiAuthError(f"Mi cloud HTTP {status}: {body[:160]}")
+            raise MiApiError(f"Mi cloud HTTP {status}: {body[:160]}", code=status)
         # Response decryption: try RC4 with skip (app variant), then without,
         # then accept a plain-JSON body.
         sn_key = base64.b64decode(signed_nonce)
@@ -786,14 +843,19 @@ class MiFitnessClient:
                 )
                 if body.startswith("<") or "login" in body.lower():
                     raise MiAuthError("Session may be expired (undecryptable response)")
-                raise MiAuthError("Failed to decrypt Mi response")
+                raise MiApiError("Failed to decrypt Mi response")
         code = obj.get("code", 0)
         try:
             code = int(code)
         except (TypeError, ValueError):
             code = 0
         if code not in (0,):
-            raise MiAuthError(f"Mi cloud business error (code {code}): {obj.get('message', '')}")
+            message = f"Mi cloud business error (code {code}): {obj.get('message', '')}"
+            if code in AUTH_BUSINESS_CODES:
+                raise MiAuthError(message, code=code)
+            # any other business error (validation, rate limit, ...) says
+            # nothing about the session: do not trigger a re-login for it
+            raise MiApiError(message, code=code)
         return obj
 
     # ------------------------------------------------------------------ public API

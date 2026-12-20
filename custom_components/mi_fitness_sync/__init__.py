@@ -4,36 +4,23 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.const import Platform
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import CONF_EMAIL, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
-try:
-    from homeassistant.helpers.event import async_call_later  # type: ignore[attr-defined]
-except ImportError:
-    from homeassistant.core import async_call_later  # type: ignore[no-redef]
-
-try:  # HA >= 2025.x renamed the state listener helpers
-    from homeassistant.helpers.event import (
-        async_track_state_changed_event,  # type: ignore[attr-defined]
-    )
-except ImportError:
-    try:
-        from homeassistant.helpers.event import (  # type: ignore[no-redef]
-            async_track_state_change_event as async_track_state_changed_event,
-        )
-    except ImportError:
-        from homeassistant.core import (  # type: ignore[no-redef]
-            async_track_state_changed_event,
-        )
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+)
+from homeassistant.helpers.storage import Store
 
 from .const import (
     CONF_EXTRA_ENTITIES,
@@ -42,17 +29,29 @@ from .const import (
     DOMAIN,
     EXTRA_METRICS,
     MASS_UNITS,
+    METRIC_BOUNDS,
     RATE_METRICS,
     UPLOAD_DELAY_SECONDS,
     to_kg,
 )
-from .mi_account import MiAuthError, MiFitnessClient
+from .mi_account import MiApiError, MiAuthError, MiFitnessClient
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.BUTTON]
 
-RETRY_DELAY = 30
+# after a (re)start the weight sensor often comes back with a fresh last_changed
+# (restored/reconnected state); within this window such a value is not a new
+# measurement if it equals the last uploaded weight
+RESTART_GRACE = timedelta(minutes=10)
+STORAGE_VERSION = 1
+
+
+def _store_key(entry: ConfigEntry) -> str:
+    return f"{DOMAIN}.{entry.entry_id}.last_upload"
+
+type MiFitnessConfigEntry = ConfigEntry[WeightSyncController]
+
 class WeightSyncController:
     """Listens for weight sensor changes and uploads them to Mi Fitness."""
 
@@ -63,12 +62,39 @@ class WeightSyncController:
             async_get_clientsession(hass), entry.data["credentials"]
         )
         self._unsub = None
-        self._task: asyncio.Task | None = None
+        # uploads run strictly one after another; a running request is never
+        # cancelled (the server may already have processed it)
+        self._upload_lock = asyncio.Lock()
+        self._tasks: set[asyncio.Task] = set()
+        self._last_uploaded: tuple[float, int] | None = None
+        self._upload_count = 0
         self._debounce_cancel = None
+        self._setup_time: datetime = dt_util.utcnow()
+        self._baseline: tuple[float, datetime] | None = None
+        # last weight the sensor reported, persisted so it survives a restart
+        self._store: Store = Store(hass, STORAGE_VERSION, _store_key(entry))
+        self._persisted_kg: float | None = None
         self._pending: tuple[float, datetime, float, str | None] | None = None
         self._last_value: float | None = None
         self._last_time = 0.0
         self._extra_entities: dict[str, str] = entry.data.get(CONF_EXTRA_ENTITIES, {})
+        # snapshot of the entry data to detect credentials-only updates
+        # (token rotation) in the update listener
+        self._entry_snapshot: dict[str, Any] = dict(entry.data)
+
+    def _async_persist_creds(self) -> None:
+        """Store rotated session credentials in the config entry.
+
+        async_refresh_session only updates the in-memory creds; without
+        this, a HA restart would reload the stale (rotated) tokens and a
+        rotated passToken would force a full re-login.
+        """
+        creds = dict(self.client.creds)
+        if creds == self.entry.data.get("credentials"):
+            return
+        self.hass.config_entries.async_update_entry(
+            self.entry, data={**self.entry.data, "credentials": creds}
+        )
 
     async def async_setup(self) -> None:
         # validate session once; try refresh if expired
@@ -77,18 +103,28 @@ class WeightSyncController:
         except MiAuthError:
             try:
                 await self.client.async_refresh_session()
+                self._async_persist_creds()
                 await self.client.async_verify()
             except MiAuthError as err:
-                # expired session: start the UI reauth flow so the user can
-                # sign in again without removing and re-adding the integration
-                self.hass.async_create_task(
-                    self.entry.async_start_reauth(self.hass)
-                )
-                raise ConfigEntryNotReady(
+                # HA puts the entry in an error state and starts the reauth
+                # flow itself; unlike ConfigEntryNotReady there are no
+                # periodic setup retries while the user solves captcha/OTP
+                raise ConfigEntryAuthFailed(
                     f"Mi Fitness session invalid, please re-authenticate: {err}"
                 ) from err
+            except MiApiError as err:
+                # the refresh/verify itself hit a temporary cloud problem;
+                # a sibling "except MiApiError" below would NOT catch this
+                raise ConfigEntryNotReady(f"Mi cloud not reachable: {err}") from err
+        except MiApiError as err:
+            # cloud overloaded/unreachable: temporary, retry without reauth
+            raise ConfigEntryNotReady(f"Mi cloud not reachable: {err}") from err
 
         entity = self.entry.data[CONF_WEIGHT_ENTITY]
+
+        stored = await self._store.async_load()
+        if isinstance(stored, dict) and isinstance(stored.get("kg"), (int, float)):
+            self._persisted_kg = float(stored["kg"])
 
         # baseline: the state present at (re)start must not be re-synced
         self._setup_time = dt_util.utcnow()
@@ -106,7 +142,7 @@ class WeightSyncController:
             except (TypeError, ValueError):
                 self._baseline = None
 
-        self._unsub = async_track_state_changed_event(
+        self._unsub = async_track_state_change_event(
             self.hass, [entity], self._on_state_changed
         )
         self.entry.async_on_unload(self._stop_listening)
@@ -145,11 +181,50 @@ class WeightSyncController:
             self._baseline = None
             return
 
-        unit = new_state.attributes.get("unit_of_measurement")
-        override = self.entry.data.get(CONF_WEIGHT_UNIT)
-        if override and override != "auto":
-            unit = override
+        unit = self._resolve_weight_unit(
+            new_state.entity_id, new_state.attributes.get("unit_of_measurement")
+        )
+        if unit is None:
+            return
         kg = round(to_kg(value, unit), 2)
+
+        # restart/reconnect echo: right after (re)start the sensor returns from
+        # unavailable/unknown (or appears new) with a fresh last_changed. That is
+        # not a new measurement if it shows the weight seen last time - or if no
+        # earlier weight is known at all (then we cannot tell, so do not upload).
+        old_state = event.data.get("old_state")
+        came_back = old_state is None or old_state.state in (
+            STATE_UNAVAILABLE,
+            STATE_UNKNOWN,
+        )
+        known_kg = self._persisted_kg
+        in_grace = dt_util.utcnow() - self._setup_time < RESTART_GRACE
+        _LOGGER.debug(
+            "Weight update from %s: %s -> %s (last_changed %s, last known %s kg, "
+            "came_back=%s, in_startup_window=%s)",
+            new_state.entity_id,
+            old_state.state if old_state is not None else None,
+            new_state.state,
+            when.isoformat(),
+            known_kg,
+            came_back,
+            in_grace,
+        )
+        is_echo = (
+            came_back
+            and in_grace
+            and (known_kg is None or abs(kg - known_kg) < 0.01)
+        )
+        self._remember_seen_weight(kg)
+        if is_echo:
+            _LOGGER.info(
+                "Ignoring %.2f kg from %s: the sensor came back right after a "
+                "restart or reconnect (last known weight: %s kg), not a new measurement",
+                kg,
+                new_state.entity_id,
+                known_kg,
+            )
+            return
 
         now = time.monotonic()
         if (
@@ -169,6 +244,33 @@ class WeightSyncController:
             self.hass, UPLOAD_DELAY_SECONDS, self._async_debounced_upload
         )
 
+    def _remember_seen_weight(self, kg: float) -> None:
+        """Persist the last weight the sensor reported (survives restarts)."""
+        if self._persisted_kg is not None and abs(kg - self._persisted_kg) < 0.001:
+            return
+        self._persisted_kg = kg
+        self._store.async_delay_save(lambda: {"kg": kg}, 1)
+
+    def _resolve_weight_unit(self, entity_id: str, sensor_unit: str | None) -> str | None:
+        """Unit to interpret the weight value in, or None if it is unknown.
+
+        A configured unit override wins. A sensor without unit_of_measurement
+        is skipped (guessing kg could upload a wrong weight).
+        """
+        override = self.entry.data.get(CONF_WEIGHT_UNIT)
+        if override and override != "auto":
+            return override
+        unit = (sensor_unit or "").strip()
+        if not unit:
+            _LOGGER.error(
+                "Weight sensor %s has no unit_of_measurement, measurement skipped. "
+                "Give the sensor a unit or set a fixed weight unit in the "
+                "integration options",
+                entity_id,
+            )
+            return None
+        return unit
+
     @callback
     def _async_debounced_upload(self, _now: Any) -> None:
         self._debounce_cancel = None
@@ -176,11 +278,22 @@ class WeightSyncController:
             return
         kg, when, raw_value, raw_unit = self._pending
         self._pending = None
-        if self._task and not self._task.done():
-            self._task.cancel()
-        self._task = self.hass.async_create_task(
+        self._start_upload(kg, when, raw_value, raw_unit)
+
+    def _start_upload(
+        self, kg: float, when: datetime, raw_value: float | None, raw_unit: str | None
+    ) -> None:
+        task = self.hass.async_create_task(
             self._async_upload(kg, when, raw_value, raw_unit)
         )
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    @callback
+    def async_cancel_uploads(self) -> None:
+        """Cancel running and queued uploads (only used when unloading)."""
+        for task in list(self._tasks):
+            task.cancel()
 
     async def async_manual_sync(self) -> None:
         """Manually upload the current weight (used by the sync button)."""
@@ -197,10 +310,11 @@ class WeightSyncController:
         if value <= 0:
             _LOGGER.warning("Manual sync: %s value must be positive", entity)
             return
-        unit = state.attributes.get("unit_of_measurement")
-        override = self.entry.data.get(CONF_WEIGHT_UNIT)
-        if override and override != "auto":
-            unit = override
+        unit = self._resolve_weight_unit(
+            entity, state.attributes.get("unit_of_measurement")
+        )
+        if unit is None:
+            return
         kg = round(to_kg(value, unit), 2)
         when = state.last_changed or dt_util.utcnow()
         raw_value, raw_unit = value, unit
@@ -208,25 +322,40 @@ class WeightSyncController:
         if self._debounce_cancel:
             self._debounce_cancel()
             self._debounce_cancel = None
-        if self._task and not self._task.done():
-            self._task.cancel()
-        self._task = self.hass.async_create_task(
-            self._async_upload(kg, when, raw_value, raw_unit)
-        )
+        self._start_upload(kg, when, raw_value, raw_unit)
 
     def _async_collect_extras(self) -> dict[str, tuple[float, str | None]]:
         """Read current values of the optional body-composition sensors."""
         extras: dict[str, tuple[float, str | None]] = {}
         for key, entity_id in self._extra_entities.items():
             state = self.hass.states.get(entity_id)
-            if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            if state is None:
+                _LOGGER.warning(
+                    "Extra sensor %s (%s) does not exist, value skipped", entity_id, key
+                )
+                continue
+            if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                _LOGGER.warning(
+                    "Extra sensor %s (%s) is %s, value skipped",
+                    entity_id, key, state.state,
+                )
                 continue
             try:
                 value = float(state.state)
             except (TypeError, ValueError):
+                _LOGGER.warning(
+                    "Extra sensor %s (%s) has a non-numeric state %r, value skipped",
+                    entity_id, key, state.state,
+                )
                 continue
-            if value > 0:
-                extras[key] = (value, state.attributes.get("unit_of_measurement"))
+            if not value > 0:
+                _LOGGER.warning(
+                    "Extra sensor %s (%s) reports %s (must be greater than 0), "
+                    "value skipped",
+                    entity_id, key, state.state,
+                )
+                continue
+            extras[key] = (value, state.attributes.get("unit_of_measurement"))
         return extras
 
     async def _async_upload(
@@ -236,7 +365,31 @@ class WeightSyncController:
         raw_weight: float | None = None,
         raw_unit: str | None = None,
     ) -> None:
-        tz_offset = int(when.utcoffset().total_seconds()) if when.utcoffset() else 0
+        """Queue behind a running upload instead of cancelling it."""
+        ts = int(when.timestamp())
+        generation = self._upload_count
+        async with self._upload_lock:
+            if self._upload_count != generation and self._last_uploaded == (kg, ts):
+                _LOGGER.debug(
+                    "Skipping duplicate upload of %.2f kg (same measurement was "
+                    "just uploaded by a concurrent request)",
+                    kg,
+                )
+                return
+            await self._async_upload_locked(kg, when, raw_weight, raw_unit)
+
+    async def _async_upload_locked(
+        self,
+        kg: float,
+        when: datetime,
+        raw_weight: float | None = None,
+        raw_unit: str | None = None,
+    ) -> None:
+        # last_changed and utcnow() are UTC-aware, so utcoffset() would
+        # always be 0 and Mi Fitness would store the wrong zone. Convert
+        # to HA's local timezone first (same instant, local wall clock).
+        local_when = dt_util.as_local(when)
+        tz_offset = int(local_when.utcoffset().total_seconds()) if local_when.utcoffset() else 0
         tz_units = int(tz_offset / 900)
         ts = int(when.timestamp())
         raw_extras = self._async_collect_extras()
@@ -261,6 +414,18 @@ class WeightSyncController:
                 detail.append(f"{key}: {original}{unit or ''} -> {value} kg (auto)")
             else:
                 detail.append(f"{key}: {value}{unit or ''} (as-is)")
+            lo, hi = METRIC_BOUNDS.get(key, (0.0, float("inf")))
+            if not (lo <= value <= hi):
+                _LOGGER.warning(
+                    "Skipping implausible %s reading %s%s (allowed %.0f-%.0f)",
+                    key,
+                    original,
+                    unit or '',
+                    lo,
+                    hi,
+                )
+                detail.append(f"{key}: {original}{unit or ''} -> SKIPPED (out of range {lo}-{hi})")
+                continue
             extras[EXTRA_METRICS[key]] = value
         for attempt in (0, 1):
             try:
@@ -270,6 +435,7 @@ class WeightSyncController:
                     _LOGGER.debug("Mi upload failed (%s), refreshing session", err)
                     try:
                         await self.client.async_refresh_session()
+                        self._async_persist_creds()
                         continue
                     except MiAuthError as refresh_err:
                         _LOGGER.error(
@@ -280,10 +446,22 @@ class WeightSyncController:
                             self.entry.async_start_reauth(self.hass)
                         )
                         return
+                    except MiApiError as refresh_err:
+                        # temporary cloud problem while refreshing: tokens may
+                        # still be fine, do NOT re-authenticate
+                        _LOGGER.warning(
+                            "Mi cloud API error during session refresh, upload skipped: %s",
+                            refresh_err,
+                        )
+                        return
                 _LOGGER.error("Could not upload weight to Mi Fitness: %s", err)
                 self.hass.async_create_task(
                     self.entry.async_start_reauth(self.hass)
                 )
+                return
+            except MiApiError as err:
+                # rate limit / 5xx: tokens are fine, do NOT re-authenticate
+                _LOGGER.warning("Mi cloud API error, upload skipped: %s", err)
                 return
             except asyncio.CancelledError:
                 raise
@@ -292,6 +470,8 @@ class WeightSyncController:
                 return
             self._last_value = kg
             self._last_time = time.monotonic()
+            self._last_uploaded = (kg, ts)
+            self._upload_count += 1
             _LOGGER.debug("Uploaded weight %.2f kg (+%d extras) to Mi Fitness", kg, len(extras))
             if _LOGGER.isEnabledFor(logging.DEBUG):
                 weight_info = "n/a"
@@ -299,17 +479,29 @@ class WeightSyncController:
                     weight_info = f"{raw_weight}{raw_unit or ''} -> {kg} kg (auto)"
                 _LOGGER.debug(
                     "Mi upload details: time=%s, weight=%s, extras: %s",
-                    when.isoformat(),
+                    local_when.isoformat(),
                     weight_info,
                     "; ".join(detail) if detail else "none",
                 )
             return
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+def _async_ensure_unique_id(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Entries created before the unique_id fix have none; add it (reauth needs it)."""
+    email = (entry.data.get(CONF_EMAIL) or "").strip().lower()
+    if entry.unique_id or not email:
+        return
+    if hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, email) is not None:
+        # another entry already uses this account; leave this one alone
+        return
+    hass.config_entries.async_update_entry(entry, unique_id=email)
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: MiFitnessConfigEntry) -> bool:
+    _async_ensure_unique_id(hass, entry)
     controller = WeightSyncController(hass, entry)
     await controller.async_setup()
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = controller
+    entry.runtime_data = controller
 
     # reload the entry when its options (sensor selection) change so that
     # new entity selections take effect immediately
@@ -319,15 +511,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
+def _without_credentials(data: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in data.items() if k != "credentials"}
+
+
+async def _async_update_listener(hass: HomeAssistant, entry: MiFitnessConfigEntry) -> None:
+    controller = getattr(entry, "runtime_data", None)
+    if controller is not None:
+        snapshot = getattr(controller, "_entry_snapshot", None)
+        if (
+            snapshot is not None
+            and _without_credentials(entry.data) == _without_credentials(snapshot)
+        ):
+            # token rotation only: the running controller already uses the
+            # fresh credentials, a reload would interrupt the upload retry
+            controller._entry_snapshot = dict(entry.data)
+            return
+        controller._entry_snapshot = dict(entry.data)
     await hass.config_entries.async_reload(entry.entry_id)
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the persisted last-upload data together with the entry."""
+    await Store(hass, STORAGE_VERSION, _store_key(entry)).async_remove()
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: MiFitnessConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    controller = hass.data.pop(DOMAIN, {}).get(entry.entry_id)
-    if controller:
+    if unload_ok:
+        controller = entry.runtime_data
         controller._stop_listening()
-        if controller._task and not controller._task.done():
-            controller._task.cancel()
+        controller.async_cancel_uploads()
     return unload_ok

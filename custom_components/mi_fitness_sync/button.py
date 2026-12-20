@@ -6,12 +6,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 
+from . import MiFitnessConfigEntry
 from .const import DOMAIN
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities
+    hass: HomeAssistant, entry: MiFitnessConfigEntry, async_add_entities
 ) -> None:
-    controller = hass.data[DOMAIN][entry.entry_id]
+    controller = entry.runtime_data
     async_add_entities([MiFitnessSyncButton(entry, controller)])
 
 
@@ -20,7 +21,7 @@ class MiFitnessSyncButton(ButtonEntity):
 
     _attr_has_entity_name = True
     _attr_translation_key = "sync_now"
-    _attr_should_poll = False
+    _attr_icon = "mdi:cloud-upload"
 
     def __init__(self, entry: ConfigEntry, controller) -> None:
         self._entry = entry

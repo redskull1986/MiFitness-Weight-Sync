@@ -40,6 +40,17 @@ UPLOAD_DELAY_SECONDS = 10
 # mass-unit sensors for these are converted to % before upload
 RATE_METRICS = {"fat", "muscle", "water", "protein"}
 
+# plausible value ranges per metric (final, converted values);
+# readings outside the range are not uploaded
+METRIC_BOUNDS = {
+    "fat": (0.0, 100.0),
+    "muscle": (0.0, 100.0),
+    "water": (0.0, 100.0),
+    "protein": (0.0, 100.0),
+    "visceral_fat": (0.0, 30.0),
+    "bone": (0.0, 10.0),
+}
+
 # Xiaomi passport / health endpoints
 SID = "miothealth"
 STS_CALLBACK = "https://sts-hlth.io.mi.com/healthapp/sts"
@@ -52,4 +63,14 @@ USER_AGENT = (
 AUTH_KEY = "rwelJuWBFJxmbMKD"
 UPLOAD_SID = "xiaomiwear_app_manually"
 
-REGIONS = ["cn", "sg", "us", "de", "ru", "i2"]
+# region server codes with human-readable labels (order = UI order);
+# REGIONS is derived so both lists can never drift apart
+REGION_LABELS = [
+    ("de", "Europe (de)"),
+    ("sg", "Singapore (sg)"),
+    ("us", "United States (us)"),
+    ("cn", "China (cn)"),
+    ("ru", "Russia (ru)"),
+    ("i2", "India (i2)"),
+]
+REGIONS = [r for r, _ in REGION_LABELS]
