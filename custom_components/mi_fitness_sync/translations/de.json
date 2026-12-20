@@ -37,6 +37,13 @@
           "verification_code": "Verifizierungscode"
         }
       },
+      "otp_resent": {
+        "title": "E-Mail-Verifizierung",
+        "description": "Ein neuer Verifizierungscode wurde an {email} gesendet. Trage ihn unten ein, um dieses Gerät als vertrauenswürdig zu registrieren. Um noch einen weiteren Code anzufordern, einfach mit leerem Feld absenden. {error}",
+        "data": {
+          "verification_code": "Verifizierungscode"
+        }
+      },
       "sensor": {
         "title": "Gewichtssensor auswählen",
         "description": "Bei jeder Änderung dieses Sensors wird das Gewicht zu Mi Fitness hochgeladen.",
@@ -65,8 +72,7 @@
       "captcha_wrong": "Falscher Captcha-Code, ein neues Bild wurde geladen.",
       "captcha_fetch_failed": "Captcha-Bild konnte nicht geladen werden, bitte erneut versuchen.",
       "otp_wrong": "Verifizierung fehlgeschlagen: {error}",
-      "otp_send_failed": "Verifizierungs-E-Mail konnte nicht gesendet werden: {error}",
-      "otp_resent": "Ein neuer Verifizierungscode wurde gesendet."
+      "otp_send_failed": "Verifizierungs-E-Mail konnte nicht gesendet werden: {error}"
     },
     "abort": {
         "unique_id_mismatch": "Der angegebene Account gehört nicht zur neu anzumeldenden Integration.",

@@ -37,6 +37,13 @@
           "verification_code": "Verification code"
         }
       },
+      "otp_resent": {
+        "title": "E-mail verification",
+        "description": "A new verification code was sent to {email}. Enter it below to trust this device. To request another code, submit with the field left empty. {error}",
+        "data": {
+          "verification_code": "Verification code"
+        }
+      },
       "sensor": {
         "title": "Choose the weight sensor",
         "description": "Every change of this sensor will be uploaded to Mi Fitness.",
@@ -65,8 +72,7 @@
       "captcha_wrong": "Wrong captcha code, a new picture was loaded.",
       "captcha_fetch_failed": "Could not fetch the captcha picture, try again.",
       "otp_wrong": "Verification failed: {error}",
-      "otp_send_failed": "Could not send the verification e-mail: {error}",
-      "otp_resent": "A new verification code was sent."
+      "otp_send_failed": "Could not send the verification e-mail: {error}"
     },
     "abort": {
         "unique_id_mismatch": "The given account does not belong to the integration being re-authenticated.",

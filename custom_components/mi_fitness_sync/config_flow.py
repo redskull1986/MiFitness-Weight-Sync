@@ -223,6 +223,21 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_otp(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return await self._async_handle_otp("otp", user_input)
+
+    async def async_step_otp_resent(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Same form as 'otp', shown after a new code was requested.
+
+        A separate step id carries the (translated) "new code was sent" notice
+        in its description instead of showing it as a red form error.
+        """
+        return await self._async_handle_otp("otp_resent", user_input)
+
+    async def _async_handle_otp(
+        self, step_id: str, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         assert self._client is not None
         if user_input is not None:
@@ -232,7 +247,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 # empty submit = request a fresh code
                 try:
                     await self._client.async_send_otp()
-                    errors["base"] = "otp_resent"
+                    step_id = "otp_resent"
                 except MiAuthError as err:
                     errors["base"] = "otp_send_failed"
                     self._last_error = str(err)
@@ -258,7 +273,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             }
         )
         return self.async_show_form(
-            step_id="otp",
+            step_id=step_id,
             data_schema=schema,
             errors=errors,
             description_placeholders={
