@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.const import Platform
@@ -20,6 +20,7 @@ from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
 )
+from homeassistant.helpers.storage import Store
 
 from .const import (
     CONF_EXTRA_ENTITIES,
@@ -38,6 +39,16 @@ from .mi_account import MiApiError, MiAuthError, MiFitnessClient
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.BUTTON]
+
+# after a (re)start the weight sensor often comes back with a fresh last_changed
+# (restored/reconnected state); within this window such a value is not a new
+# measurement if it equals the last uploaded weight
+RESTART_GRACE = timedelta(minutes=10)
+STORAGE_VERSION = 1
+
+
+def _store_key(entry: ConfigEntry) -> str:
+    return f"{DOMAIN}.{entry.entry_id}.last_upload"
 
 type MiFitnessConfigEntry = ConfigEntry[WeightSyncController]
 
@@ -60,6 +71,9 @@ class WeightSyncController:
         self._debounce_cancel = None
         self._setup_time: datetime = dt_util.utcnow()
         self._baseline: tuple[float, datetime] | None = None
+        # last uploaded weight, persisted so it survives a Home Assistant restart
+        self._store: Store = Store(hass, STORAGE_VERSION, _store_key(entry))
+        self._persisted_kg: float | None = None
         self._pending: tuple[float, datetime, float, str | None] | None = None
         self._last_value: float | None = None
         self._last_time = 0.0
@@ -107,6 +121,10 @@ class WeightSyncController:
             raise ConfigEntryNotReady(f"Mi cloud not reachable: {err}") from err
 
         entity = self.entry.data[CONF_WEIGHT_ENTITY]
+
+        stored = await self._store.async_load()
+        if isinstance(stored, dict) and isinstance(stored.get("kg"), (int, float)):
+            self._persisted_kg = float(stored["kg"])
 
         # baseline: the state present at (re)start must not be re-synced
         self._setup_time = dt_util.utcnow()
@@ -169,6 +187,28 @@ class WeightSyncController:
         if unit is None:
             return
         kg = round(to_kg(value, unit), 2)
+
+        # restart/reconnect echo: the sensor returns from unavailable/unknown
+        # (or appears new) with the weight we already uploaded last time
+        old_state = event.data.get("old_state")
+        came_back = old_state is None or old_state.state in (
+            STATE_UNAVAILABLE,
+            STATE_UNKNOWN,
+        )
+        known_kg = self._last_value if self._last_value is not None else self._persisted_kg
+        if (
+            came_back
+            and known_kg is not None
+            and abs(kg - known_kg) < 0.01
+            and dt_util.utcnow() - self._setup_time < RESTART_GRACE
+        ):
+            _LOGGER.info(
+                "Ignoring %.2f kg from %s: sensor came back after a restart or "
+                "reconnect with the weight that was already uploaded last time",
+                kg,
+                new_state.entity_id,
+            )
+            return
 
         now = time.monotonic()
         if (
@@ -409,6 +449,7 @@ class WeightSyncController:
             self._last_time = time.monotonic()
             self._last_uploaded = (kg, ts)
             self._upload_count += 1
+            self._store.async_delay_save(lambda: {"kg": kg, "ts": ts}, 1)
             _LOGGER.debug("Uploaded weight %.2f kg (+%d extras) to Mi Fitness", kg, len(extras))
             if _LOGGER.isEnabledFor(logging.DEBUG):
                 weight_info = "n/a"
@@ -466,6 +507,11 @@ async def _async_update_listener(hass: HomeAssistant, entry: MiFitnessConfigEntr
             return
         controller._entry_snapshot = dict(entry.data)
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the persisted last-upload data together with the entry."""
+    await Store(hass, STORAGE_VERSION, _store_key(entry)).async_remove()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: MiFitnessConfigEntry) -> bool:
