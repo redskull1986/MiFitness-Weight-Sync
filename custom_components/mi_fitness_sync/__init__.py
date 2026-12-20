@@ -71,7 +71,7 @@ class WeightSyncController:
         self._debounce_cancel = None
         self._setup_time: datetime = dt_util.utcnow()
         self._baseline: tuple[float, datetime] | None = None
-        # last uploaded weight, persisted so it survives a Home Assistant restart
+        # last weight the sensor reported, persisted so it survives a restart
         self._store: Store = Store(hass, STORAGE_VERSION, _store_key(entry))
         self._persisted_kg: float | None = None
         self._pending: tuple[float, datetime, float, str | None] | None = None
@@ -188,25 +188,41 @@ class WeightSyncController:
             return
         kg = round(to_kg(value, unit), 2)
 
-        # restart/reconnect echo: the sensor returns from unavailable/unknown
-        # (or appears new) with the weight we already uploaded last time
+        # restart/reconnect echo: right after (re)start the sensor returns from
+        # unavailable/unknown (or appears new) with a fresh last_changed. That is
+        # not a new measurement if it shows the weight seen last time - or if no
+        # earlier weight is known at all (then we cannot tell, so do not upload).
         old_state = event.data.get("old_state")
         came_back = old_state is None or old_state.state in (
             STATE_UNAVAILABLE,
             STATE_UNKNOWN,
         )
-        known_kg = self._last_value if self._last_value is not None else self._persisted_kg
-        if (
+        known_kg = self._persisted_kg
+        in_grace = dt_util.utcnow() - self._setup_time < RESTART_GRACE
+        _LOGGER.debug(
+            "Weight update from %s: %s -> %s (last_changed %s, last known %s kg, "
+            "came_back=%s, in_startup_window=%s)",
+            new_state.entity_id,
+            old_state.state if old_state is not None else None,
+            new_state.state,
+            when.isoformat(),
+            known_kg,
+            came_back,
+            in_grace,
+        )
+        is_echo = (
             came_back
-            and known_kg is not None
-            and abs(kg - known_kg) < 0.01
-            and dt_util.utcnow() - self._setup_time < RESTART_GRACE
-        ):
+            and in_grace
+            and (known_kg is None or abs(kg - known_kg) < 0.01)
+        )
+        self._remember_seen_weight(kg)
+        if is_echo:
             _LOGGER.info(
-                "Ignoring %.2f kg from %s: sensor came back after a restart or "
-                "reconnect with the weight that was already uploaded last time",
+                "Ignoring %.2f kg from %s: the sensor came back right after a "
+                "restart or reconnect (last known weight: %s kg), not a new measurement",
                 kg,
                 new_state.entity_id,
+                known_kg,
             )
             return
 
@@ -227,6 +243,13 @@ class WeightSyncController:
         self._debounce_cancel = async_call_later(
             self.hass, UPLOAD_DELAY_SECONDS, self._async_debounced_upload
         )
+
+    def _remember_seen_weight(self, kg: float) -> None:
+        """Persist the last weight the sensor reported (survives restarts)."""
+        if self._persisted_kg is not None and abs(kg - self._persisted_kg) < 0.001:
+            return
+        self._persisted_kg = kg
+        self._store.async_delay_save(lambda: {"kg": kg}, 1)
 
     def _resolve_weight_unit(self, entity_id: str, sensor_unit: str | None) -> str | None:
         """Unit to interpret the weight value in, or None if it is unknown.
@@ -449,7 +472,6 @@ class WeightSyncController:
             self._last_time = time.monotonic()
             self._last_uploaded = (kg, ts)
             self._upload_count += 1
-            self._store.async_delay_save(lambda: {"kg": kg, "ts": ts}, 1)
             _LOGGER.debug("Uploaded weight %.2f kg (+%d extras) to Mi Fitness", kg, len(extras))
             if _LOGGER.isEnabledFor(logging.DEBUG):
                 weight_info = "n/a"
