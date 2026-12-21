@@ -28,7 +28,8 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
 - **Wiederholungsversuche:** Schlägt der Upload wegen eines Cloud-/Netzwerkfehlers
   fehl, wird er bis zu **3-mal wiederholt** (nach 30 s, 2 min und 5 min); jeder
   Versuch steht im Log. Scheitert auch der letzte Versuch, steht im Log ein
-  Fehler mit Gewicht und Zeit, damit du die Messung selbst in der Mi-Fitness-App
+  Fehler mit Gewicht und Zeit, und in Home Assistant erscheint eine
+  Benachrichtigung, damit du die Messung selbst in der Mi-Fitness-App
   nachtragen kannst.
 - **„Jetzt synchronisieren“-Button:** Synchronisiert den letzten Wert sofort,
   ohne Debounce.
@@ -156,8 +157,8 @@ fat, bone mass) are uploaded as well.
 - **Retries:** If an upload fails because of a cloud/network error, it is
   retried up to **3 times** (after 30 s, 2 min and 5 min); every attempt is
   logged. If the last attempt fails as well, an error with weight and time is
-  written to the log so you can enter the measurement manually in the Mi
-  Fitness app.
+  written to the log and a notification appears in Home Assistant, so you can
+  enter the measurement manually in the Mi Fitness app.
 - **"Sync now" button:** Syncs the latest value immediately, without debounce.
 - **No false sync on restart:** Values that were last changed before Home
   Assistant started are not uploaded again. If the sensor comes back from

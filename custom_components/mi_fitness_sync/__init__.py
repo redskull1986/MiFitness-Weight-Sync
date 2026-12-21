@@ -9,6 +9,7 @@ from typing import Any
 
 from homeassistant.const import Platform
 
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
@@ -408,6 +409,7 @@ class WeightSyncController:
                     attempts,
                     error,
                 )
+                self._notify_upload_failed(kg, when, attempts, error)
                 return
             delay = UPLOAD_RETRY_DELAYS[attempt - 1]
             _LOGGER.warning(
@@ -420,6 +422,34 @@ class WeightSyncController:
                 delay,
             )
             await asyncio.sleep(delay)
+
+    def _notify_upload_failed(
+        self, kg: float, when: datetime, attempts: int, error: MiApiError
+    ) -> None:
+        """Persistent notification: the user has to enter this measurement manually."""
+        when_text = dt_util.as_local(when).strftime("%Y-%m-%d %H:%M")
+        if str(self.hass.config.language).startswith("de"):
+            title = "Mi Fitness Weight Sync: Upload fehlgeschlagen"
+            message = (
+                f"Die Messung **{kg:.2f} kg** vom **{when_text}** konnte nach "
+                f"{attempts} Versuchen nicht zu Mi Fitness hochgeladen werden "
+                f"(letzter Fehler: {error}). Bitte trage sie manuell in der "
+                "Mi-Fitness-App nach."
+            )
+        else:
+            title = "Mi Fitness Weight Sync: upload failed"
+            message = (
+                f"The measurement of **{kg:.2f} kg** from **{when_text}** could "
+                f"not be uploaded to Mi Fitness after {attempts} attempts "
+                f"(last error: {error}). Please enter it manually in the Mi "
+                "Fitness app."
+            )
+        persistent_notification.async_create(
+            self.hass,
+            message,
+            title=title,
+            notification_id=f"{DOMAIN}_upload_failed_{self.entry.entry_id}_{int(when.timestamp())}",
+        )
 
     async def _async_upload_locked(
         self,
