@@ -5,6 +5,7 @@ CONF_REGION = "region"
 CONF_WEIGHT_ENTITY = "weight_entity"
 CONF_EXTRA_ENTITIES = "extra_entities"
 CONF_WEIGHT_UNIT = "weight_unit"
+CONF_TRIGGER_ENTITY = "trigger_entity"
 
 # known mass units and their factor to kilograms; used for the weight
 # sensor and for absolute (non-%) metric sensors

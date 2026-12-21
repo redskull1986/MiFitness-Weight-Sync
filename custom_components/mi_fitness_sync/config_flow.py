@@ -15,6 +15,7 @@ from .const import (
     CONF_EXTRA_ENTITIES,
     CONF_REGION,
     CONF_WEIGHT_ENTITY,
+    CONF_TRIGGER_ENTITY,
     CONF_WEIGHT_UNIT,
     DOMAIN,
     EXTRA_METRICS,
@@ -39,6 +40,20 @@ def _metrics_schema(current: dict | None = None) -> dict:
             selector.EntitySelectorConfig(domain=["sensor"])
         )
     return fields
+
+
+def _trigger_schema(current: str | None = None) -> dict:
+    """Optional sensor whose change means 'new measurement' (see README)."""
+    field = (
+        vol.Optional(CONF_TRIGGER_ENTITY, description={"suggested_value": current})
+        if current
+        else vol.Optional(CONF_TRIGGER_ENTITY)
+    )
+    return {
+        field: selector.EntitySelector(
+            selector.EntitySelectorConfig(domain=["sensor", "binary_sensor"])
+        )
+    }
 
 
 def _weight_unit_schema(current: str | None = None) -> dict:
@@ -429,6 +444,10 @@ class MiFitnessSyncOptionsFlow(config_entries.OptionsFlow):
             data = dict(self.config_entry.data)
             data[CONF_WEIGHT_ENTITY] = user_input[CONF_WEIGHT_ENTITY]
             data[CONF_WEIGHT_UNIT] = user_input.get(CONF_WEIGHT_UNIT, "auto")
+            if user_input.get(CONF_TRIGGER_ENTITY):
+                data[CONF_TRIGGER_ENTITY] = user_input[CONF_TRIGGER_ENTITY]
+            else:
+                data.pop(CONF_TRIGGER_ENTITY, None)
             extras = {
                 k: v
                 for k, v in user_input.items()
@@ -444,6 +463,7 @@ class MiFitnessSyncOptionsFlow(config_entries.OptionsFlow):
         schema = {
             **_entity_schema(current),
             **_weight_unit_schema(self.config_entry.data.get(CONF_WEIGHT_UNIT)),
+            **_trigger_schema(self.config_entry.data.get(CONF_TRIGGER_ENTITY)),
             **_metrics_schema(self.config_entry.data.get(CONF_EXTRA_ENTITIES)),
         }
         return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))

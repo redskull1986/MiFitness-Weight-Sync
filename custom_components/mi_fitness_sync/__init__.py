@@ -26,6 +26,7 @@ from homeassistant.helpers.storage import Store
 from .const import (
     CONF_EXTRA_ENTITIES,
     CONF_WEIGHT_ENTITY,
+    CONF_TRIGGER_ENTITY,
     CONF_WEIGHT_UNIT,
     DOMAIN,
     EXTRA_METRICS,
@@ -47,6 +48,10 @@ PLATFORMS: list[Platform] = [Platform.BUTTON]
 RESTART_GRACE = timedelta(minutes=10)
 STORAGE_VERSION = 1
 
+# trigger sensor: it counts as "the weight sensor itself reported this
+# measurement" if the weight state changed this many seconds before/after it
+TRIGGER_WEIGHT_WINDOW = 30.0
+
 # transient Mi cloud errors (network, rate limit, 5xx): retry up to 3 times
 # after these delays (seconds), i.e. 4 attempts in total
 UPLOAD_RETRY_DELAYS = (30, 120, 300)
@@ -67,6 +72,11 @@ class WeightSyncController:
             async_get_clientsession(hass), entry.data["credentials"]
         )
         self._unsub = None
+        # optional trigger sensor (a change = new measurement, even with an
+        # unchanged weight)
+        self._trigger_unsub = None
+        self._trigger_cancels: set = set()
+        self._last_weight_change: float | None = None
         # uploads run strictly one after another; a running request is never
         # cancelled (the server may already have processed it)
         self._upload_lock = asyncio.Lock()
@@ -150,6 +160,11 @@ class WeightSyncController:
         self._unsub = async_track_state_change_event(
             self.hass, [entity], self._on_state_changed
         )
+        trigger = self.entry.data.get(CONF_TRIGGER_ENTITY)
+        if trigger and trigger != entity:
+            self._trigger_unsub = async_track_state_change_event(
+                self.hass, [trigger], self._on_trigger_changed
+            )
         self.entry.async_on_unload(self._stop_listening)
 
     @callback
@@ -157,6 +172,12 @@ class WeightSyncController:
         if self._unsub:
             self._unsub()
             self._unsub = None
+        if self._trigger_unsub:
+            self._trigger_unsub()
+            self._trigger_unsub = None
+        for cancel in list(self._trigger_cancels):
+            cancel()
+        self._trigger_cancels.clear()
         if self._debounce_cancel:
             self._debounce_cancel()
             self._debounce_cancel = None
@@ -192,6 +213,7 @@ class WeightSyncController:
         if unit is None:
             return
         kg = round(to_kg(value, unit), 2)
+        self._last_weight_change = time.monotonic()
 
         # restart/reconnect echo: right after (re)start the sensor returns from
         # unavailable/unknown (or appears new) with a fresh last_changed. That is
@@ -248,6 +270,105 @@ class WeightSyncController:
         self._debounce_cancel = async_call_later(
             self.hass, UPLOAD_DELAY_SECONDS, self._async_debounced_upload
         )
+
+    @callback
+    def _on_trigger_changed(self, event: Event[EventStateChangedData]) -> None:
+        """The optional trigger sensor changed: a new measurement happened.
+
+        Needed for a weight identical to the previous one, which produces no
+        state change of the weight sensor itself.
+        """
+        new_state = event.data.get("new_state")
+        old_state = event.data.get("old_state")
+        if new_state is None or new_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return
+        when: datetime = new_state.last_changed or dt_util.utcnow()
+        if when < self._setup_time:
+            return
+        came_back = old_state is None or old_state.state in (
+            STATE_UNAVAILABLE,
+            STATE_UNKNOWN,
+        )
+        if came_back and dt_util.utcnow() - self._setup_time < RESTART_GRACE:
+            _LOGGER.info(
+                "Ignoring trigger sensor %s: it came back right after a restart or "
+                "reconnect, not a new measurement",
+                new_state.entity_id,
+            )
+            return
+
+        trigger_time = time.monotonic()
+        holder: dict[str, Any] = {}
+
+        @callback
+        def _fire(_now: datetime) -> None:
+            self._trigger_cancels.discard(holder["cancel"])
+            self._async_trigger_fire(new_state.entity_id, trigger_time, when)
+
+        # wait like the debounce does: the weight sensor may still update
+        holder["cancel"] = async_call_later(self.hass, UPLOAD_DELAY_SECONDS, _fire)
+        self._trigger_cancels.add(holder["cancel"])
+
+    @callback
+    def _async_trigger_fire(
+        self, trigger_entity: str, trigger_time: float, when: datetime
+    ) -> None:
+        if (
+            self._last_weight_change is not None
+            and self._last_weight_change >= trigger_time - TRIGGER_WEIGHT_WINDOW
+        ):
+            _LOGGER.debug(
+                "Trigger sensor %s: the weight sensor reported this measurement "
+                "itself, nothing to do",
+                trigger_entity,
+            )
+            return
+        entity = self.entry.data[CONF_WEIGHT_ENTITY]
+        state = self.hass.states.get(entity)
+        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            _LOGGER.warning(
+                "Trigger sensor %s changed, but the weight sensor %s is %s: "
+                "nothing uploaded",
+                trigger_entity,
+                entity,
+                "missing" if state is None else state.state,
+            )
+            return
+        try:
+            value = float(state.state)
+        except (TypeError, ValueError):
+            value = 0.0
+        if value <= 0:
+            _LOGGER.warning(
+                "Trigger sensor %s changed, but the weight sensor %s has no valid "
+                "weight (%r): nothing uploaded",
+                trigger_entity,
+                entity,
+                state.state,
+            )
+            return
+        unit = self._resolve_weight_unit(entity, state.attributes.get("unit_of_measurement"))
+        if unit is None:
+            return
+        kg = round(to_kg(value, unit), 2)
+        if (
+            self._last_value is not None
+            and abs(kg - self._last_value) < 0.01
+            and time.monotonic() - self._last_time < 60
+        ):
+            _LOGGER.debug(
+                "Trigger sensor %s: %.2f kg was uploaded a moment ago, skipped",
+                trigger_entity,
+                kg,
+            )
+            return
+        _LOGGER.info(
+            "Trigger sensor %s reported a new measurement; uploading the unchanged "
+            "weight %.2f kg",
+            trigger_entity,
+            kg,
+        )
+        self._start_upload(kg, when, value, unit)
 
     def _remember_seen_weight(self, kg: float) -> None:
         """Persist the last weight the sensor reported (survives restarts)."""

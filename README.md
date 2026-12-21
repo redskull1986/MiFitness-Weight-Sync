@@ -25,6 +25,15 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
   | Viszerales Fett      | Level (direkt)    | `visceral_fat`   |
   | Knochenmasse (`bone`)| kg (autom. Umrechnung) | `bone_mass` |
 
+- **Auslöser-Sensor (optional):** Wiegt man zweimal hintereinander exakt dasselbe,
+  ändert sich der Gewichtssensor nicht und Home Assistant meldet kein Ereignis.
+  In den Optionen kann ein zusätzlicher Sensor gewählt werden, der sich bei
+  **jeder neuen Messung** ändert (z. B. „Letzte Messzeit“ der Integration
+  BodyMiScale). Ändert er sich, ohne dass sich das Gewicht geändert hat, wird
+  das aktuelle Gewicht als neue Messung hochgeladen. Meldet der Gewichtssensor
+  die Messung selbst (innerhalb von 30 s), passiert nichts zusätzlich, es gibt
+  also keine Duplikate. Kommt der Auslöser-Sensor in den ersten 10 Minuten nach
+  einem Neustart aus `unavailable`/`unknown` zurück, wird er ignoriert.
 - **Wiederholungsversuche:** Schlägt der Upload wegen eines Cloud-/Netzwerkfehlers
   fehl, wird er bis zu **3-mal wiederholt** (nach 30 s, 2 min und 5 min); jeder
   Versuch steht im Log. Scheitert auch der letzte Versuch, steht im Log ein
@@ -154,6 +163,15 @@ fat, bone mass) are uploaded as well.
   | Visceral fat           | Level (as is)            | `visceral_fat`  |
   | Bone mass (`bone`)     | kg (auto conversion)     | `bone_mass`     |
 
+- **Trigger sensor (optional):** If you weigh exactly the same twice in a row,
+  the weight sensor does not change and Home Assistant sends no event. In the
+  options you can select an additional sensor that changes with **every new
+  measurement** (e.g. "last measurement time" of the BodyMiScale integration).
+  If it changes while the weight did not, the current weight is uploaded as a
+  new measurement. If the weight sensor reports the measurement itself (within
+  30 s), nothing extra happens, so there are no duplicates. If the trigger
+  sensor comes back from `unavailable`/`unknown` within the first 10 minutes
+  after a restart, it is ignored.
 - **Retries:** If an upload fails because of a cloud/network error, it is
   retried up to **3 times** (after 30 s, 2 min and 5 min); every attempt is
   logged. If the last attempt fails as well, an error with weight and time is

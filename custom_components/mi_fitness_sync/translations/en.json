@@ -99,7 +99,11 @@
           "water": "Body water sensor",
           "protein": "Protein sensor",
           "visceral_fat": "Visceral fat sensor",
-          "bone": "Bone mass sensor"
+          "bone": "Bone mass sensor",
+          "trigger_entity": "Trigger sensor (optional)"
+        },
+        "data_description": {
+          "trigger_entity": "Optional. A sensor that changes with every new measurement (e.g. 'last measurement time'). With it, a weight identical to the previous one is synced as a new measurement too. Leave empty if not needed."
         }
       }
     }
