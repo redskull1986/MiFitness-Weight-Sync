@@ -28,14 +28,16 @@ def _metrics_schema(current: dict | None = None) -> dict:
     current = current or {}
     fields: dict = {}
     for key in EXTRA_METRICS:
-        if current.get(key):
-            fields[vol.Optional(key, default=current[key])] = selector.EntitySelector(
-                selector.EntitySelectorConfig(domain=["sensor"])
-            )
-        else:
-            fields[vol.Optional(key)] = selector.EntitySelector(
-                selector.EntitySelectorConfig(domain=["sensor"])
-            )
+        # suggested_value (not default): the field is pre-filled, but clearing
+        # it really removes the sensor; a default would be re-applied on submit
+        field = (
+            vol.Optional(key, description={"suggested_value": current[key]})
+            if current.get(key)
+            else vol.Optional(key)
+        )
+        fields[field] = selector.EntitySelector(
+            selector.EntitySelectorConfig(domain=["sensor"])
+        )
     return fields
 
 

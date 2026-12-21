@@ -46,6 +46,10 @@ PLATFORMS: list[Platform] = [Platform.BUTTON]
 RESTART_GRACE = timedelta(minutes=10)
 STORAGE_VERSION = 1
 
+# transient Mi cloud errors (network, rate limit, 5xx): retry up to 3 times
+# after these delays (seconds), i.e. 4 attempts in total
+UPLOAD_RETRY_DELAYS = (30, 120, 300)
+
 
 def _store_key(entry: ConfigEntry) -> str:
     return f"{DOMAIN}.{entry.entry_id}.last_upload"
@@ -365,18 +369,57 @@ class WeightSyncController:
         raw_weight: float | None = None,
         raw_unit: str | None = None,
     ) -> None:
-        """Queue behind a running upload instead of cancelling it."""
+        """Upload one measurement: queue behind running uploads, retry on errors."""
         ts = int(when.timestamp())
-        generation = self._upload_count
-        async with self._upload_lock:
-            if self._upload_count != generation and self._last_uploaded == (kg, ts):
+        # collect the extra body values once: a retry minutes later must not
+        # pick up the values of a newer measurement
+        raw_extras = self._async_collect_extras()
+        attempts = len(UPLOAD_RETRY_DELAYS) + 1
+        for attempt in range(1, attempts + 1):
+            if attempt > 1 and self._last_uploaded == (kg, ts):
                 _LOGGER.debug(
-                    "Skipping duplicate upload of %.2f kg (same measurement was "
-                    "just uploaded by a concurrent request)",
+                    "Retry of %.2f kg not needed, the measurement was uploaded meanwhile",
                     kg,
                 )
                 return
-            await self._async_upload_locked(kg, when, raw_weight, raw_unit)
+            generation = self._upload_count
+            async with self._upload_lock:
+                if self._upload_count != generation and self._last_uploaded == (kg, ts):
+                    _LOGGER.debug(
+                        "Skipping duplicate upload of %.2f kg (same measurement was "
+                        "just uploaded by a concurrent request)",
+                        kg,
+                    )
+                    return
+                # the lock is released while waiting for the next attempt, so
+                # newer measurements are not blocked by a retrying one
+                error = await self._async_upload_locked(
+                    kg, when, raw_weight, raw_unit, raw_extras
+                )
+            if error is None:
+                return
+            if attempt == attempts:
+                _LOGGER.error(
+                    "Could not upload %.2f kg (%s) to Mi Fitness after %d attempts "
+                    "(last error: %s). Please enter this measurement manually in "
+                    "the Mi Fitness app.",
+                    kg,
+                    dt_util.as_local(when).strftime("%Y-%m-%d %H:%M"),
+                    attempts,
+                    error,
+                )
+                return
+            delay = UPLOAD_RETRY_DELAYS[attempt - 1]
+            _LOGGER.warning(
+                "Mi cloud error while uploading %.2f kg (attempt %d of %d): %s - "
+                "retrying in %d s",
+                kg,
+                attempt,
+                attempts,
+                error,
+                delay,
+            )
+            await asyncio.sleep(delay)
 
     async def _async_upload_locked(
         self,
@@ -384,7 +427,9 @@ class WeightSyncController:
         when: datetime,
         raw_weight: float | None = None,
         raw_unit: str | None = None,
-    ) -> None:
+        raw_extras: dict[str, tuple[float, str | None]] | None = None,
+    ) -> MiApiError | None:
+        """One upload attempt. Returns the MiApiError if a retry makes sense."""
         # last_changed and utcnow() are UTC-aware, so utcoffset() would
         # always be 0 and Mi Fitness would store the wrong zone. Convert
         # to HA's local timezone first (same instant, local wall clock).
@@ -392,7 +437,7 @@ class WeightSyncController:
         tz_offset = int(local_when.utcoffset().total_seconds()) if local_when.utcoffset() else 0
         tz_units = int(tz_offset / 900)
         ts = int(when.timestamp())
-        raw_extras = self._async_collect_extras()
+        raw_extras = raw_extras or {}
         extras: dict[str, float] = {}
         detail: list[str] = []
         for key, (value, unit) in raw_extras.items():
@@ -471,20 +516,19 @@ class WeightSyncController:
                     except MiApiError as refresh_err:
                         # temporary cloud problem while refreshing: tokens may
                         # still be fine, do NOT re-authenticate
-                        _LOGGER.warning(
-                            "Mi cloud API error during session refresh, upload skipped: %s",
-                            refresh_err,
+                        _LOGGER.debug(
+                            "Mi cloud API error during session refresh: %s", refresh_err
                         )
-                        return
+                        return refresh_err
                 _LOGGER.error("Could not upload weight to Mi Fitness: %s", err)
                 self.hass.async_create_task(
                     self.entry.async_start_reauth(self.hass)
                 )
                 return
             except MiApiError as err:
-                # rate limit / 5xx: tokens are fine, do NOT re-authenticate
-                _LOGGER.warning("Mi cloud API error, upload skipped: %s", err)
-                return
+                # rate limit / 5xx / network: tokens are fine, do NOT
+                # re-authenticate; the caller retries
+                return err
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001

@@ -25,6 +25,11 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
   | Viszerales Fett      | Level (direkt)    | `visceral_fat`   |
   | Knochenmasse (`bone`)| kg (autom. Umrechnung) | `bone_mass` |
 
+- **Wiederholungsversuche:** Schlägt der Upload wegen eines Cloud-/Netzwerkfehlers
+  fehl, wird er bis zu **3-mal wiederholt** (nach 30 s, 2 min und 5 min); jeder
+  Versuch steht im Log. Scheitert auch der letzte Versuch, steht im Log ein
+  Fehler mit Gewicht und Zeit, damit du die Messung selbst in der Mi-Fitness-App
+  nachtragen kannst.
 - **„Jetzt synchronisieren“-Button:** Synchronisiert den letzten Wert sofort,
   ohne Debounce.
 - **Kein Fehl-Sync beim Neustart:** Werte, die vor dem HA-Start zuletzt geändert
@@ -148,6 +153,11 @@ fat, bone mass) are uploaded as well.
   | Visceral fat           | Level (as is)            | `visceral_fat`  |
   | Bone mass (`bone`)     | kg (auto conversion)     | `bone_mass`     |
 
+- **Retries:** If an upload fails because of a cloud/network error, it is
+  retried up to **3 times** (after 30 s, 2 min and 5 min); every attempt is
+  logged. If the last attempt fails as well, an error with weight and time is
+  written to the log so you can enter the measurement manually in the Mi
+  Fitness app.
 - **"Sync now" button:** Syncs the latest value immediately, without debounce.
 - **No false sync on restart:** Values that were last changed before Home
   Assistant started are not uploaded again. If the sensor comes back from
