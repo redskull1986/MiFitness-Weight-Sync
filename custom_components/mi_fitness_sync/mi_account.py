@@ -35,6 +35,15 @@ def strip_json_prefix(body: str) -> str:
     return body.removeprefix("&&&START&&&").strip()
 
 
+def _load_json_object(body: str) -> dict[str, Any] | None:
+    """Parse a (possibly prefixed) JSON body; None if it is not a JSON object."""
+    try:
+        obj = _json.loads(strip_json_prefix(body))
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
 def hash_password(password: str) -> str:
     return hashlib.md5(password.encode()).hexdigest().upper()
 
@@ -208,6 +217,10 @@ class MiFitnessClient:
             return
         self._cookies.setdefault(domain, {})[name] = value
 
+    def _store_cookies(self, set_cookie_headers: list[str]) -> None:
+        for header in set_cookie_headers:
+            self._set_cookie_from_header(header)
+
     def clear_challenge(self) -> None:
         """Drop the pending login challenge (it holds the plaintext password)."""
         self._challenge = None
@@ -243,8 +256,7 @@ class MiFitnessClient:
                     status = resp.status
                     body = await resp.text()
                     setc = resp.headers.getall("Set-Cookie", [])
-                    for c in setc:
-                        self._set_cookie_from_header(c)
+                    self._store_cookies(setc)
                     location = resp.headers.get("Location")
             except (aiohttp.ClientError, asyncio.TimeoutError) as err:
                 raise MiApiError(
@@ -275,7 +287,13 @@ class MiFitnessClient:
                 allow_redirects=False,
                 timeout=aiohttp.ClientTimeout(total=30),
             ) as resp:
-                return resp.status, await resp.text(), resp.headers.getall("Set-Cookie", [])
+                status = resp.status
+                body = await resp.text()
+                setc = resp.headers.getall("Set-Cookie", [])
+                # same cookie handling as _get(): a browser stores the cookies
+                # of POST responses as well (and honours their deletions)
+                self._store_cookies(setc)
+                return status, body, setc
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise MiApiError(
                 f"Network error requesting {urlparse(url).hostname}: {err}"
@@ -311,9 +329,8 @@ class MiFitnessClient:
         await self._handle_auth_response(auth, device_id)
 
     def _parse_meta(self, body: str) -> dict[str, str] | None:
-        try:
-            obj = _json.loads(strip_json_prefix(body))
-        except ValueError:
+        obj = _load_json_object(body)
+        if obj is None:
             return None
         sign, qs, callback = obj.get("_sign", ""), obj.get("qs", ""), obj.get("callback", "")
         if sign and qs and callback:
@@ -344,10 +361,10 @@ class MiFitnessClient:
         _, body, _ = await self._post_form(
             f"{ACCOUNT_HOST}/pass/serviceLoginAuth2", form
         )
-        try:
-            return _json.loads(strip_json_prefix(body))
-        except ValueError as err:
-            raise MiAuthError("serviceLoginAuth2 returned non-JSON") from err
+        auth = _load_json_object(body)
+        if auth is None:
+            raise MiAuthError("serviceLoginAuth2 returned non-JSON")
+        return auth
 
     async def _handle_auth_response(self, auth: dict[str, Any], device_id: str) -> None:
         code = _as_int(auth.get("code"), -1)
@@ -435,9 +452,8 @@ class MiFitnessClient:
         _, body, _, _ = await self._get(
             f"{ACCOUNT_HOST}/pass/serviceLogin?sid={SID}&_json=true"
         )
-        try:
-            obj = _json.loads(strip_json_prefix(body))
-        except ValueError:
+        obj = _load_json_object(body)
+        if obj is None:
             return ""
         return str(obj.get("ssecurity") or "")
 
@@ -555,10 +571,9 @@ class MiFitnessClient:
             {"retry": "0", "icode": "", "_json": "true"},
             extra_headers=self._verify_headers(notification),
         )
-        try:
-            obj = _json.loads(strip_json_prefix(body))
-        except ValueError as err:
-            raise MiAuthError("sendEmailTicket returned non-JSON") from err
+        obj = _load_json_object(body)
+        if obj is None:
+            raise MiAuthError("sendEmailTicket returned non-JSON")
         code = _as_int(obj.get("code"), -1)
         if code != 0:
             raise MiAuthError(
@@ -578,10 +593,9 @@ class MiFitnessClient:
             {"_flag": "8", "ticket": code.strip(), "trust": "true", "_json": "true"},
             extra_headers=self._verify_headers(notification),
         )
-        try:
-            obj = _json.loads(strip_json_prefix(body))
-        except ValueError as err:
-            raise MiAuthError("verifyEmail returned non-JSON") from err
+        obj = _load_json_object(body)
+        if obj is None:
+            raise MiAuthError("verifyEmail returned non-JSON")
         vcode = _as_int(obj.get("code"), -1)
         if vcode != 0:
             raise MiAuthError(
@@ -646,8 +660,8 @@ class MiFitnessClient:
                         "_locale": "en",
                     },
                 )
-                obj2 = _json.loads(strip_json_prefix(body))
-                if _as_int(obj2.get("code"), -1) == 0:
+                obj2 = _load_json_object(body)
+                if obj2 is not None and _as_int(obj2.get("code"), -1) == 0:
                     await self._exchange_location(obj2, ch["deviceId"])
                     self._challenge = None
                     return
@@ -688,10 +702,9 @@ class MiFitnessClient:
             f"{ACCOUNT_HOST}/pass/serviceLogin?sid={SID}&_json=true"
             f"&callback={STS_CALLBACK}&d={device_id}"
         )
-        try:
-            obj = _json.loads(strip_json_prefix(body))
-        except ValueError as err:
-            raise MiAuthError("Session refresh returned non-JSON") from err
+        obj = _load_json_object(body)
+        if obj is None:
+            raise MiAuthError("Session refresh returned non-JSON")
         code = _as_int(obj.get("code"), -1)
         if code not in (0,):
             if code == 70016:
