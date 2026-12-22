@@ -31,6 +31,19 @@ from .const import (
 )
 
 
+# every request to the Xiaomi cloud: give up after 30 seconds in total
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
+
+# country code (upper case) -> cloud region, for codes that are not a region key
+_COUNTRY_TO_REGION = {
+    "CN": "cn", "IN": "i2", "RU": "ru",
+    "US": "us", "BR": "us", "CA": "us", "MX": "us",
+    "DE": "de", "GB": "de", "FR": "de", "IT": "de", "ES": "de",
+    "NL": "de", "PL": "de", "SE": "de", "NO": "de", "DK": "de",
+    "FI": "de", "AT": "de", "CH": "de", "BE": "de",
+}
+
+
 def strip_json_prefix(body: str) -> str:
     return body.removeprefix("&&&START&&&").strip()
 
@@ -72,13 +85,7 @@ def resolve_region(code: str | None) -> str:
     c = (code or "").strip().lower()
     if c in REGIONS:
         return c
-    return {
-        "CN": "cn", "IN": "i2", "RU": "ru",
-        "US": "us", "BR": "us", "CA": "us", "MX": "us",
-        "DE": "de", "GB": "de", "FR": "de", "IT": "de", "ES": "de",
-        "NL": "de", "PL": "de", "SE": "de", "NO": "de", "DK": "de",
-        "FI": "de", "AT": "de", "CH": "de", "BE": "de",
-    }.get((code or "").strip().upper(), "sg")
+    return _COUNTRY_TO_REGION.get((code or "").strip().upper(), "sg")
 
 
 def health_host(region: str) -> str:
@@ -272,7 +279,7 @@ class MiFitnessClient:
                         "Cookie": self._cookie_header(current),
                     },
                     allow_redirects=False,
-                    timeout=aiohttp.ClientTimeout(total=30),
+                    timeout=REQUEST_TIMEOUT,
                 ) as resp:
                     status = resp.status
                     body = await resp.text()
@@ -306,7 +313,7 @@ class MiFitnessClient:
                 data=data,
                 headers=headers,
                 allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(total=30),
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
                 status = resp.status
                 body = await resp.text()
@@ -511,7 +518,7 @@ class MiFitnessClient:
             async with self._http.get(
                 captcha_url,
                 headers={"User-Agent": USER_AGENT, "Cookie": self._cookie_header(captcha_url)},
-                timeout=aiohttp.ClientTimeout(total=30),
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
                 body_bytes = await resp.read()
                 for c in resp.headers.getall("Set-Cookie", []):
@@ -837,7 +844,7 @@ class MiFitnessClient:
                     "Cookie": cookie,
                     "Content-Type": "application/x-www-form-urlencoded",
                 },
-                timeout=aiohttp.ClientTimeout(total=30),
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
                 status = resp.status
                 body = await resp.text()

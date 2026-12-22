@@ -55,6 +55,9 @@ PLATFORMS: list[Platform] = [Platform.BUTTON]
 RESTART_GRACE = timedelta(minutes=10)
 STORAGE_VERSION = 1
 
+# the same weight uploaded again within this many seconds is not a new measurement
+DUPLICATE_WINDOW_SECONDS = 60
+
 # trigger sensor: it counts as "the weight sensor itself reported this
 # measurement" if the weight state changed this many seconds before/after it
 TRIGGER_WEIGHT_WINDOW = 30.0
@@ -112,7 +115,7 @@ class WeightSyncController:
         self._extra_entities: dict[str, str] = entry.data.get(CONF_EXTRA_ENTITIES, {})
         # snapshot of the entry data to detect credentials-only updates
         # (token rotation) in the update listener
-        self._entry_snapshot: dict[str, Any] = dict(entry.data)
+        self.entry_snapshot: dict[str, Any] = dict(entry.data)
 
     def _async_persist_creds(self) -> None:
         """Store rotated session credentials in the config entry.
@@ -307,7 +310,7 @@ class WeightSyncController:
         if (
             self._last_value is not None
             and abs(kg - self._last_value) < 0.01
-            and now - self._last_time < 60
+            and now - self._last_time < DUPLICATE_WINDOW_SECONDS
         ):
             return
 
@@ -406,7 +409,7 @@ class WeightSyncController:
         if (
             self._last_value is not None
             and abs(kg - self._last_value) < 0.01
-            and time.monotonic() - self._last_time < 60
+            and time.monotonic() - self._last_time < DUPLICATE_WINDOW_SECONDS
         ):
             _LOGGER.debug(
                 "Trigger sensor %s: %.2f kg was uploaded a moment ago, skipped",
@@ -823,16 +826,16 @@ def _without_credentials(data: dict[str, Any]) -> dict[str, Any]:
 async def _async_update_listener(hass: HomeAssistant, entry: MiFitnessConfigEntry) -> None:
     controller = getattr(entry, "runtime_data", None)
     if controller is not None:
-        snapshot = getattr(controller, "_entry_snapshot", None)
+        snapshot = getattr(controller, "entry_snapshot", None)
         if (
             snapshot is not None
             and _without_credentials(entry.data) == _without_credentials(snapshot)
         ):
             # token rotation only: the running controller already uses the
             # fresh credentials, a reload would interrupt the upload retry
-            controller._entry_snapshot = dict(entry.data)
+            controller.entry_snapshot = dict(entry.data)
             return
-        controller._entry_snapshot = dict(entry.data)
+        controller.entry_snapshot = dict(entry.data)
     await hass.config_entries.async_reload(entry.entry_id)
 
 
