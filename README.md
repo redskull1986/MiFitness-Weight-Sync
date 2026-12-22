@@ -132,6 +132,23 @@ einer erneuten Anmeldung.
 - Bei Login-Problemen (Captcha/OTP) den Vorgang einfach erneut starten; der
   Account sollte idealerweise schon in der Mi-Fitness-App eingerichtet sein.
 
+## Entwicklung & Tests
+
+Die Logik (Einheiten, Cookies, Verschlüsselung, Retries, Neustart-Schutz,
+Config-Flow-Pfade) wird mit automatischen Tests geprüft, die **ohne
+Home-Assistant-Installation** laufen:
+
+```bash
+pip install -r requirements_test.txt
+python -m pytest
+```
+
+Die Tests ersetzen die wenigen benötigten Home-Assistant-Module durch einfache
+Nachbildungen (`tests/conftest.py`). Auf GitHub laufen sie bei jedem Push,
+zusammen mit `hassfest` und der HACS-Validierung (Actions-Tab). Das echte
+Verhalten in Home Assistant ersetzt das nicht: neue Funktionen bitte zusätzlich
+in einer laufenden Instanz ausprobieren.
+
 ## KI Nutzung
 
 Diese Integration ist vollständig mit KI Hilfe erstellt worden (mistral.ai später zusätzlich claude.ai).
@@ -280,6 +297,22 @@ session expires, Home Assistant asks for a new sign-in by itself.
   ```
 - For login problems (captcha/OTP) simply start the process again; the account
   should ideally already be set up in the Mi Fitness app.
+
+## Development & tests
+
+The logic (units, cookies, encryption, retries, restart protection, config-flow
+paths) is covered by automated tests that run **without a Home Assistant
+installation**:
+
+```bash
+pip install -r requirements_test.txt
+python -m pytest
+```
+
+The tests replace the few Home Assistant modules they need with simple stand-ins
+(`tests/conftest.py`). On GitHub they run on every push, together with `hassfest`
+and the HACS validation (Actions tab). This does not replace real Home Assistant:
+please also try new features in a running instance.
 
 ## AI usage
 

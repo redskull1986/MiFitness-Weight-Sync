@@ -1,0 +1,4 @@
+pytest>=8
+aiohttp>=3.9
+voluptuous>=0.14
+pyflakes>=3.2
