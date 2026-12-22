@@ -1,0 +1,6 @@
+target-version = "py312"
+line-length = 100
+
+[lint]
+# pycodestyle errors/warnings, pyflakes, import order
+select = ["E", "W", "F", "I"]

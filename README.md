@@ -140,6 +140,7 @@ Home-Assistant-Installation** laufen:
 
 ```bash
 pip install -r requirements_test.txt
+python -m ruff check custom_components tests
 python -m pytest
 ```
 
@@ -306,6 +307,7 @@ installation**:
 
 ```bash
 pip install -r requirements_test.txt
+python -m ruff check custom_components tests
 python -m pytest
 ```
 
