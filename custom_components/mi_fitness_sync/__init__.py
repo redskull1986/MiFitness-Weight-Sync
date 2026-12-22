@@ -185,7 +185,12 @@ class WeightSyncController:
     @callback
     def _on_state_changed(self, event: Event[EventStateChangedData]) -> None:
         new_state = event.data.get("new_state")
+        old_state = event.data.get("old_state")
         if new_state is None or new_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return
+        if old_state is not None and old_state.state == new_state.state:
+            # only attributes changed (last_changed stays the same): that is
+            # not a new measurement and would re-upload the old weight
             return
         try:
             value = float(new_state.state)
@@ -219,7 +224,6 @@ class WeightSyncController:
         # unavailable/unknown (or appears new) with a fresh last_changed. That is
         # not a new measurement if it shows the weight seen last time - or if no
         # earlier weight is known at all (then we cannot tell, so do not upload).
-        old_state = event.data.get("old_state")
         came_back = old_state is None or old_state.state in (
             STATE_UNAVAILABLE,
             STATE_UNKNOWN,
@@ -282,6 +286,8 @@ class WeightSyncController:
         old_state = event.data.get("old_state")
         if new_state is None or new_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             return
+        if old_state is not None and old_state.state == new_state.state:
+            return  # attribute-only change, not a new measurement
         when: datetime = new_state.last_changed or dt_util.utcnow()
         if when < self._setup_time:
             return
