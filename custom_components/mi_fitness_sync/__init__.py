@@ -57,6 +57,10 @@ TRIGGER_WEIGHT_WINDOW = 30.0
 UPLOAD_RETRY_DELAYS = (30, 120, 300)
 
 
+class UploadLostError(Exception):
+    """A measurement cannot be uploaded and retrying would not help."""
+
+
 def _store_key(entry: ConfigEntry) -> str:
     return f"{DOMAIN}.{entry.entry_id}.last_upload"
 
@@ -521,9 +525,20 @@ class WeightSyncController:
                     return
                 # the lock is released while waiting for the next attempt, so
                 # newer measurements are not blocked by a retrying one
-                error = await self._async_upload_locked(
-                    kg, when, raw_weight, raw_unit, extras, detail
-                )
+                try:
+                    error = await self._async_upload_locked(
+                        kg, when, raw_weight, raw_unit, extras, detail
+                    )
+                except UploadLostError as lost:
+                    _LOGGER.error(
+                        "The measurement of %.2f kg (%s) was not uploaded to Mi "
+                        "Fitness: %s. Please enter it manually in the Mi Fitness app.",
+                        kg,
+                        dt_util.as_local(when).strftime("%Y-%m-%d %H:%M"),
+                        lost,
+                    )
+                    self._notify_upload_failed(kg, when, str(lost))
+                    return
             if error is None:
                 return
             if attempt == attempts:
@@ -536,7 +551,7 @@ class WeightSyncController:
                     attempts,
                     error,
                 )
-                self._notify_upload_failed(kg, when, attempts, error)
+                self._notify_upload_failed(kg, when, str(error), attempts)
                 return
             delay = UPLOAD_RETRY_DELAYS[attempt - 1]
             _LOGGER.warning(
@@ -551,31 +566,33 @@ class WeightSyncController:
             await asyncio.sleep(delay)
 
     def _notify_upload_failed(
-        self, kg: float, when: datetime, attempts: int, error: MiApiError
+        self, kg: float, when: datetime, reason: str, attempts: int | None = None
     ) -> None:
         """Persistent notification: the user has to enter this measurement manually."""
         when_text = dt_util.as_local(when).strftime("%Y-%m-%d %H:%M")
         if str(self.hass.config.language).startswith("de"):
             title = "Mi Fitness Weight Sync: Upload fehlgeschlagen"
+            tries = f" nach {attempts} Versuchen" if attempts else ""
             message = (
-                f"Die Messung **{kg:.2f} kg** vom **{when_text}** konnte nach "
-                f"{attempts} Versuchen nicht zu Mi Fitness hochgeladen werden "
-                f"(letzter Fehler: {error}). Bitte trage sie manuell in der "
-                "Mi-Fitness-App nach."
+                f"Die Messung **{kg:.2f} kg** vom **{when_text}** konnte{tries} "
+                f"nicht zu Mi Fitness hochgeladen werden (Grund: {reason}). "
+                "Bitte trage sie manuell in der Mi-Fitness-App nach."
             )
         else:
             title = "Mi Fitness Weight Sync: upload failed"
+            tries = f" after {attempts} attempts" if attempts else ""
             message = (
                 f"The measurement of **{kg:.2f} kg** from **{when_text}** could "
-                f"not be uploaded to Mi Fitness after {attempts} attempts "
-                f"(last error: {error}). Please enter it manually in the Mi "
-                "Fitness app."
+                f"not be uploaded to Mi Fitness{tries} (reason: {reason}). "
+                "Please enter it manually in the Mi Fitness app."
             )
         persistent_notification.async_create(
             self.hass,
             message,
             title=title,
-            notification_id=f"{DOMAIN}_upload_failed_{self.entry.entry_id}_{int(when.timestamp())}",
+            notification_id=(
+                f"{DOMAIN}_upload_failed_{self.entry.entry_id}_{int(when.timestamp())}"
+            ),
         )
 
     def _prepare_extras(
@@ -681,7 +698,10 @@ class WeightSyncController:
                         self.hass.async_create_task(
                             self.entry.async_start_reauth(self.hass)
                         )
-                        return
+                        raise UploadLostError(
+                            f"the Mi session expired and re-authentication is "
+                            f"required ({refresh_err})"
+                        ) from refresh_err
                     except MiApiError as refresh_err:
                         # temporary cloud problem while refreshing: tokens may
                         # still be fine, do NOT re-authenticate
@@ -693,16 +713,18 @@ class WeightSyncController:
                 self.hass.async_create_task(
                     self.entry.async_start_reauth(self.hass)
                 )
-                return
+                raise UploadLostError(
+                    f"Mi Fitness rejected the login, re-authentication is required ({err})"
+                ) from err
             except MiApiError as err:
                 # rate limit / 5xx / network: tokens are fine, do NOT
                 # re-authenticate; the caller retries
                 return err
             except asyncio.CancelledError:
                 raise
-            except Exception:  # noqa: BLE001
+            except Exception as err:  # noqa: BLE001
                 _LOGGER.exception("Unexpected error uploading weight to Mi Fitness")
-                return
+                raise UploadLostError(f"unexpected error: {err!r}") from err
             self._last_value = kg
             self._last_time = time.monotonic()
             self._last_uploaded = (kg, ts)
