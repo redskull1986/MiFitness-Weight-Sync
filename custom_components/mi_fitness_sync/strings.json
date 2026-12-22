@@ -107,5 +107,19 @@
         }
       }
     }
+  },
+  "exceptions": {
+    "sync_sensor_unavailable": {
+      "message": "The weight sensor {entity} has no valid state ({state})."
+    },
+    "sync_sensor_not_numeric": {
+      "message": "The state of the weight sensor {entity} is not a number: {state}"
+    },
+    "sync_sensor_not_positive": {
+      "message": "The weight sensor {entity} reports {state}; a positive value is required."
+    },
+    "sync_sensor_no_unit": {
+      "message": "The weight sensor {entity} has no unit of measurement. Give the sensor a unit or select a fixed weight unit in the integration options."
+    }
   }
 }

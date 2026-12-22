@@ -107,5 +107,19 @@
         }
       }
     }
+  },
+  "exceptions": {
+    "sync_sensor_unavailable": {
+      "message": "Der Gewichtssensor {entity} hat keinen gültigen Zustand ({state})."
+    },
+    "sync_sensor_not_numeric": {
+      "message": "Der Zustand des Gewichtssensors {entity} ist keine Zahl: {state}"
+    },
+    "sync_sensor_not_positive": {
+      "message": "Der Gewichtssensor {entity} meldet {state}; ein positiver Wert ist nötig."
+    },
+    "sync_sensor_no_unit": {
+      "message": "Der Gewichtssensor {entity} hat keine Maßeinheit. Gib dem Sensor eine Einheit oder wähle in den Optionen der Integration eine feste Gewichtseinheit."
+    }
   }
 }

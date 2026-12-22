@@ -13,7 +13,11 @@ from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
@@ -431,25 +435,34 @@ class WeightSyncController:
         )
 
     async def async_manual_sync(self) -> None:
-        """Manually upload the current weight (used by the sync button)."""
+        """Manually upload the current weight (used by the sync button).
+
+        Problems are raised as HomeAssistantError so that the user sees them in
+        the UI right after pressing the button (not only in the log).
+        """
         entity = self.entry.data[CONF_WEIGHT_ENTITY]
         state = self.hass.states.get(entity)
+
+        def _error(key: str, state_text: str) -> HomeAssistantError:
+            return HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=key,
+                translation_placeholders={"entity": entity, "state": state_text},
+            )
+
         if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-            _LOGGER.warning("Manual sync: %s has no valid state", entity)
-            return
+            raise _error("sync_sensor_unavailable", "missing" if state is None else state.state)
         try:
             value = float(state.state)
         except (TypeError, ValueError):
-            _LOGGER.warning("Manual sync: %s state is not numeric", entity)
-            return
+            raise _error("sync_sensor_not_numeric", state.state) from None
         if value <= 0:
-            _LOGGER.warning("Manual sync: %s value must be positive", entity)
-            return
+            raise _error("sync_sensor_not_positive", state.state)
         unit = self._resolve_weight_unit(
             entity, state.attributes.get("unit_of_measurement")
         )
         if unit is None:
-            return
+            raise _error("sync_sensor_no_unit", state.state)
         kg = round(to_kg(value, unit), 2)
         when = state.last_changed or dt_util.utcnow()
         raw_value, raw_unit = value, unit
