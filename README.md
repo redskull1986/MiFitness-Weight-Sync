@@ -116,6 +116,10 @@ einer erneuten Anmeldung.
 
 ## Fehlerbehebung
 
+- **Diagnose herunterladen:** *Einstellungen → Geräte & Dienste → Mi Fitness
+  Weight Sync → ⋮ → Diagnose herunterladen*. Die Datei enthält Konfiguration,
+  Sensorzustände und den letzten Upload-Stand; E-Mail, Konto-IDs, Geräte-ID und
+  alle Tokens sind geschwärzt. Sie eignet sich für Fehlermeldungen auf GitHub.
 - Debug-Logging aktivieren:
   ```yaml
   logger:
@@ -258,6 +262,10 @@ session expires, Home Assistant asks for a new sign-in by itself.
 
 ## Troubleshooting
 
+- **Download diagnostics:** *Settings → Devices & services → Mi Fitness Weight
+  Sync → ⋮ → Download diagnostics*. The file contains the configuration, sensor
+  states and the last upload state; e-mail, account ids, device id and all
+  tokens are redacted. It is suitable for bug reports on GitHub.
 - Enable debug logging:
   ```yaml
   logger:
