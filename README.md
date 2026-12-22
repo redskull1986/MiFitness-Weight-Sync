@@ -108,6 +108,12 @@ der HA-Installation kopieren und Home Assistant neu starten.
 Die Werte erscheinen anschließend in der Mi-Fitness-App wie manuell eingetragene
 Messungen.
 
+**Konto erneut anmelden / Region ändern:** In *Einstellungen → Geräte & Dienste →
+Mi Fitness Weight Sync* über das Menü ⋮ den Eintrag **Neu konfigurieren** wählen.
+Es muss dasselbe Konto bleiben, Region und Sitzung werden aktualisiert, ohne den
+Eintrag zu löschen. Läuft die Sitzung ab, fragt Home Assistant von selbst nach
+einer erneuten Anmeldung.
+
 ## Fehlerbehebung
 
 - Debug-Logging aktivieren:
@@ -244,6 +250,11 @@ Assistant.
 
 The values then appear in the Mi Fitness app like manually entered
 measurements.
+
+**Sign in again / change the region:** In *Settings → Devices & services → Mi
+Fitness Weight Sync* choose **Reconfigure** from the ⋮ menu. It has to stay the
+same account; region and session are updated without deleting the entry. If the
+session expires, Home Assistant asks for a new sign-in by itself.
 
 ## Troubleshooting
 
