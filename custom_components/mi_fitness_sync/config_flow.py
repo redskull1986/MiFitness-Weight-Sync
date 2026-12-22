@@ -22,6 +22,7 @@ from .const import (
     MASS_UNITS,
     REGION_LABELS,
 )
+from . import _without_credentials
 from .mi_account import MiApiError, MiAuthError, MiFitnessClient, resolve_region
 
 
@@ -71,9 +72,9 @@ def _weight_unit_schema(current: str | None = None) -> dict:
     }
 
 
-def _region_schema(default: str = "de") -> dict:
+def _region_schema(default: str = "de", email: str | None = None) -> dict:
     return {
-        vol.Required(CONF_EMAIL): str,
+        (vol.Required(CONF_EMAIL, default=email) if email else vol.Required(CONF_EMAIL)): str,
         vol.Required(CONF_PASSWORD): str,
         vol.Required(CONF_REGION, default=default): selector.SelectSelector(
             selector.SelectSelectorConfig(
@@ -110,7 +111,9 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         self._weight_unit: str = "auto"
         self._trigger_entity: str = ""
         self._last_error: str = ""
-        self._reauth_entry: config_entries.ConfigEntry | None = None
+        # entry being reauthenticated or reconfigured (None during a new setup)
+        self._account_entry: config_entries.ConfigEntry | None = None
+        self._is_reconfigure = False
 
     async def _async_try_login(
         self, client: MiFitnessClient, login_data: dict[str, Any]
@@ -307,12 +310,56 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         HA passes the config entry's data here, not a dict with an entry_id.
         Use the built-in helper to resolve the entry being reauthenticated.
         """
-        self._reauth_entry = self._get_reauth_entry()
+        self._account_entry = self._get_account_entry()
         return await self.async_step_reauth_confirm()
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Sign in again, e.g. to change the region or to renew the session.
+
+        The account must stay the same: a different e-mail ends in the
+        unique_id mismatch abort instead of silently switching accounts.
+        """
+        entry = self._get_reconfigure_entry()
+        self._account_entry = entry
+        self._is_reconfigure = True
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            self._last_error = ""
+            from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+            session = async_get_clientsession(self.hass)
+            old_creds = entry.data.get("credentials", {})
+            client = MiFitnessClient(
+                session,
+                {
+                    "deviceId": old_creds.get("deviceId", ""),
+                    "region": resolve_region(user_input[CONF_REGION]),
+                },
+            )
+            errors, result = await self._async_try_login(client, user_input)
+            if result is not None:
+                return result
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                _region_schema(
+                    default=entry.data.get(CONF_REGION, "de"),
+                    email=entry.data.get(CONF_EMAIL),
+                )
+            ),
+            errors=errors,
+            description_placeholders={
+                "email": entry.data.get(CONF_EMAIL, ""),
+                "error": self._last_error,
+            },
+        )
 
     async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Ask for the account password and refresh the stored session."""
-        entry = self._reauth_entry
+        entry = self._account_entry
         errors: dict[str, str] = {}
         if user_input is not None:
             self._last_error = ""
@@ -367,28 +414,37 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         # login succeeded: the password is not needed any more (only the
         # session credentials are stored)
         self._forget_password()
-        if self._reauth_entry is not None:
+        if self._account_entry is not None:
             # the reauthenticated account must stay the one the entry is
             # bound to; silently switching accounts would corrupt unique_id
             email = self._form[CONF_EMAIL].strip().lower()
-            stored_email = (self._reauth_entry.data.get(CONF_EMAIL) or "").strip().lower()
-            if self._reauth_entry.unique_id is None and email == stored_email:
+            stored_email = (self._account_entry.data.get(CONF_EMAIL) or "").strip().lower()
+            if self._account_entry.unique_id is None and email == stored_email:
                 # entry predates the unique_id fix: adopt the (unchanged) account;
                 # a different e-mail still hits the mismatch abort below
                 self.hass.config_entries.async_update_entry(
-                    self._reauth_entry, unique_id=email
+                    self._account_entry, unique_id=email
                 )
             await self.async_set_unique_id(email)
             self._abort_if_unique_id_mismatch()
+            entry = self._account_entry
             data = {
-                **self._reauth_entry.data,
+                **entry.data,
                 CONF_EMAIL: self._form[CONF_EMAIL],
                 "credentials": self._creds,
             }
-            self.hass.config_entries.async_update_entry(self._reauth_entry, data=data)
-            await self.hass.config_entries.async_reload(self._reauth_entry.entry_id)
-            self._reauth_entry = None
-            return self.async_abort(reason="reauth_successful")
+            if self._is_reconfigure:
+                data[CONF_REGION] = resolve_region(self._form[CONF_REGION])
+            # the update listener of a running entry reloads it when anything
+            # but the credentials changed; reload here only if it will not
+            reload_needed = _without_credentials(entry.data) == _without_credentials(data)
+            self.hass.config_entries.async_update_entry(entry, data=data)
+            if reload_needed or not self._is_reconfigure:
+                await self.hass.config_entries.async_reload(entry.entry_id)
+            self._account_entry = None
+            return self.async_abort(
+                reason="reconfigure_successful" if self._is_reconfigure else "reauth_successful"
+            )
         # new setup: bind the flow to this account (also for logins without
         # captcha/OTP) so duplicates are rejected; not used during reauth,
         # where the entry itself already owns the unique_id

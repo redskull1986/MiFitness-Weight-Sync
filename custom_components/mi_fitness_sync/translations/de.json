@@ -69,6 +69,15 @@
           "email": "E-Mail-Adresse",
           "password": "Passwort"
         }
+      },
+      "reconfigure": {
+        "title": "Erneut anmelden / neu konfigurieren",
+        "description": "Melde dich erneut an, z. B. um die Region zu ändern oder die Sitzung zu erneuern. Es muss dasselbe Konto bleiben ({email}). {error}",
+        "data": {
+          "email": "E-Mail-Adresse",
+          "password": "Passwort",
+          "region": "Konto-Region"
+        }
       }
     },
     "error": {
@@ -82,6 +91,7 @@
     "abort": {
         "unique_id_mismatch": "Der angegebene Account gehört nicht zur neu anzumeldenden Integration.",
       "reauth_successful": "Die Anmeldung war erfolgreich, die Sitzung wurde erneuert.",
+      "reconfigure_successful": "Die Anmeldung war erfolgreich, die Konfiguration wurde aktualisiert.",
     "already_configured": "Dieses Konto ist bereits eingerichtet."
     }
   },

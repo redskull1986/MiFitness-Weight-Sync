@@ -69,6 +69,15 @@
           "email": "E-mail address",
           "password": "Password"
         }
+      },
+      "reconfigure": {
+        "title": "Sign in again",
+        "description": "Sign in again, for example to change the region or to renew the session. It has to stay the same account ({email}). {error}",
+        "data": {
+          "email": "E-mail address",
+          "password": "Password",
+          "region": "Account region"
+        }
       }
     },
     "error": {
@@ -82,6 +91,7 @@
     "abort": {
         "unique_id_mismatch": "The given account does not belong to the integration being re-authenticated.",
       "reauth_successful": "Sign-in was successful, the session has been renewed.",
+      "reconfigure_successful": "Signed in successfully, the account was reconfigured.",
     "already_configured": "This account is already configured."
     }
   },
