@@ -501,7 +501,7 @@ class WeightSyncController:
         ts = int(when.timestamp())
         # collect the extra body values once: a retry minutes later must not
         # pick up the values of a newer measurement
-        raw_extras = self._async_collect_extras()
+        extras, detail = self._prepare_extras(kg, self._async_collect_extras())
         attempts = len(UPLOAD_RETRY_DELAYS) + 1
         for attempt in range(1, attempts + 1):
             if attempt > 1 and self._last_uploaded == (kg, ts):
@@ -522,7 +522,7 @@ class WeightSyncController:
                 # the lock is released while waiting for the next attempt, so
                 # newer measurements are not blocked by a retrying one
                 error = await self._async_upload_locked(
-                    kg, when, raw_weight, raw_unit, raw_extras
+                    kg, when, raw_weight, raw_unit, extras, detail
                 )
             if error is None:
                 return
@@ -578,23 +578,14 @@ class WeightSyncController:
             notification_id=f"{DOMAIN}_upload_failed_{self.entry.entry_id}_{int(when.timestamp())}",
         )
 
-    async def _async_upload_locked(
-        self,
-        kg: float,
-        when: datetime,
-        raw_weight: float | None = None,
-        raw_unit: str | None = None,
-        raw_extras: dict[str, tuple[float, str | None]] | None = None,
-    ) -> MiApiError | None:
-        """One upload attempt. Returns the MiApiError if a retry makes sense."""
-        # last_changed and utcnow() are UTC-aware, so utcoffset() would
-        # always be 0 and Mi Fitness would store the wrong zone. Convert
-        # to HA's local timezone first (same instant, local wall clock).
-        local_when = dt_util.as_local(when)
-        tz_offset = int(local_when.utcoffset().total_seconds()) if local_when.utcoffset() else 0
-        tz_units = int(tz_offset / 900)
-        ts = int(when.timestamp())
-        raw_extras = raw_extras or {}
+    def _prepare_extras(
+        self, kg: float, raw_extras: dict[str, tuple[float, str | None]]
+    ) -> tuple[dict[str, float], list[str]]:
+        """Convert the raw extra sensor readings to what Mi expects.
+
+        Runs once per measurement (not per retry) so that skipped values are
+        reported only once. Returns (cloud fields, human readable details).
+        """
         extras: dict[str, float] = {}
         detail: list[str] = []
         for key, (value, unit) in raw_extras.items():
@@ -651,6 +642,27 @@ class WeightSyncController:
                 detail.append(f"{key}: {original}{unit or ''} -> SKIPPED (out of range {lo}-{hi})")
                 continue
             extras[EXTRA_METRICS[key]] = value
+        return extras, detail
+
+    async def _async_upload_locked(
+        self,
+        kg: float,
+        when: datetime,
+        raw_weight: float | None = None,
+        raw_unit: str | None = None,
+        extras: dict[str, float] | None = None,
+        detail: list[str] | None = None,
+    ) -> MiApiError | None:
+        """One upload attempt. Returns the MiApiError if a retry makes sense."""
+        extras = extras or {}
+        detail = detail or []
+        # last_changed and utcnow() are UTC-aware, so utcoffset() would
+        # always be 0 and Mi Fitness would store the wrong zone. Convert
+        # to HA's local timezone first (same instant, local wall clock).
+        local_when = dt_util.as_local(when)
+        tz_offset = int(local_when.utcoffset().total_seconds()) if local_when.utcoffset() else 0
+        tz_units = int(tz_offset / 900)
+        ts = int(when.timestamp())
         for attempt in (0, 1):
             try:
                 await self.client.async_upload_weight(kg, ts, tz_units, tz_offset, extras)
