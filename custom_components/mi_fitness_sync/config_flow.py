@@ -437,9 +437,14 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 data[CONF_REGION] = resolve_region(self._form[CONF_REGION])
             # the update listener of a running entry reloads it when anything
             # but the credentials changed; reload here only if it will not
-            reload_needed = _without_credentials(entry.data) == _without_credentials(data)
+            # (credentials only, or the entry is not loaded and has no listener)
+            entry_loaded = getattr(getattr(entry, "state", None), "value", "loaded") == "loaded"
+            listener_reloads = (
+                entry_loaded
+                and _without_credentials(entry.data) != _without_credentials(data)
+            )
             self.hass.config_entries.async_update_entry(entry, data=data)
-            if reload_needed or not self._is_reconfigure:
+            if not self._is_reconfigure or not listener_reloads:
                 await self.hass.config_entries.async_reload(entry.entry_id)
             self._account_entry = None
             return self.async_abort(
