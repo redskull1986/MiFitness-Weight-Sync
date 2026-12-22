@@ -84,7 +84,6 @@ class WeightSyncController:
         # uploads run strictly one after another; a running request is never
         # cancelled (the server may already have processed it)
         self._upload_lock = asyncio.Lock()
-        self._tasks: set[asyncio.Task] = set()
         self._last_uploaded: tuple[float, int] | None = None
         self._upload_count = 0
         self._debounce_cancel = None
@@ -419,17 +418,14 @@ class WeightSyncController:
     def _start_upload(
         self, kg: float, when: datetime, raw_value: float | None, raw_unit: str | None
     ) -> None:
-        task = self.hass.async_create_task(
-            self._async_upload(kg, when, raw_value, raw_unit)
+        # background task: it may wait minutes for a retry and must neither
+        # block Home Assistant's shutdown nor startup; the config entry cancels
+        # it automatically when it is unloaded
+        self.entry.async_create_background_task(
+            self.hass,
+            self._async_upload(kg, when, raw_value, raw_unit),
+            name=f"{DOMAIN} upload {kg:.2f} kg",
         )
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-
-    @callback
-    def async_cancel_uploads(self) -> None:
-        """Cancel running and queued uploads (only used when unloading)."""
-        for task in list(self._tasks):
-            task.cancel()
 
     async def async_manual_sync(self) -> None:
         """Manually upload the current weight (used by the sync button)."""
@@ -798,5 +794,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: MiFitnessConfigEntry) -
     if unload_ok:
         controller = entry.runtime_data
         controller._stop_listening()
-        controller.async_cancel_uploads()
     return unload_ok
