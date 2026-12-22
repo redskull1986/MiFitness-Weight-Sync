@@ -10,19 +10,20 @@ from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import callback
 from homeassistant.helpers import selector
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from . import _without_credentials
 from .const import (
     CONF_EXTRA_ENTITIES,
     CONF_REGION,
-    CONF_WEIGHT_ENTITY,
     CONF_TRIGGER_ENTITY,
+    CONF_WEIGHT_ENTITY,
     CONF_WEIGHT_UNIT,
     DOMAIN,
     EXTRA_METRICS,
     MASS_UNITS,
     REGION_LABELS,
 )
-from . import _without_credentials
 from .mi_account import MiApiError, MiAuthError, MiFitnessClient, resolve_region
 
 
@@ -92,7 +93,11 @@ def _entity_schema(current: str | None = None) -> dict:
     sel = selector.EntitySelector(
         selector.EntitySelectorConfig(domain=["sensor"])
     )
-    field = vol.Required(CONF_WEIGHT_ENTITY, default=current) if current else vol.Required(CONF_WEIGHT_ENTITY)
+    field = (
+        vol.Required(CONF_WEIGHT_ENTITY, default=current)
+        if current
+        else vol.Required(CONF_WEIGHT_ENTITY)
+    )
     return {field: sel}
 
 
@@ -165,8 +170,6 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             self._last_error = ""
-            from homeassistant.helpers.aiohttp_client import async_get_clientsession
-
             session = async_get_clientsession(self.hass)
             client = MiFitnessClient(
                 session,
@@ -185,7 +188,9 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             },
         )
 
-    async def async_step_captcha(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    async def async_step_captcha(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         assert self._client is not None
         image_b64 = ""
@@ -327,8 +332,6 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             self._last_error = ""
-            from homeassistant.helpers.aiohttp_client import async_get_clientsession
-
             session = async_get_clientsession(self.hass)
             old_creds = entry.data.get("credentials", {})
             client = MiFitnessClient(
@@ -357,14 +360,14 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             },
         )
 
-    async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Ask for the account password and refresh the stored session."""
         entry = self._account_entry
         errors: dict[str, str] = {}
         if user_input is not None:
             self._last_error = ""
-            from homeassistant.helpers.aiohttp_client import async_get_clientsession
-
             session = async_get_clientsession(self.hass)
             old_creds = entry.data.get("credentials", {})
             client = MiFitnessClient(
@@ -474,7 +477,9 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         }
         return self.async_show_form(step_id="sensor", data_schema=vol.Schema(schema))
 
-    async def async_step_metrics(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    async def async_step_metrics(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Optional body-composition sensors; all fields may be left empty."""
         if user_input is None:
             return self.async_show_form(

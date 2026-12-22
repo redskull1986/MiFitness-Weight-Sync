@@ -9,8 +9,9 @@ import pytest
 
 pytest.importorskip("voluptuous")
 
-from custom_components.mi_fitness_sync.config_flow import MiFitnessSyncFlowHandler  # noqa: E402
 from homeassistant.data_entry_flow import AbortFlow  # noqa: E402  (the test stand-in)
+
+from custom_components.mi_fitness_sync.config_flow import MiFitnessSyncFlowHandler  # noqa: E402
 
 CREDS = {"userId": "1", "serviceToken": "t", "deviceId": "d", "region": "de"}
 

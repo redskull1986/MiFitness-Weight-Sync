@@ -112,11 +112,14 @@ def _install_home_assistant_stubs() -> None:
     _mod("homeassistant.const", CONF_EMAIL="email", CONF_PASSWORD="password",
          STATE_UNAVAILABLE="unavailable", STATE_UNKNOWN="unknown",
          Platform=NS(BUTTON="button"))
-    _mod("homeassistant.core", Event=MagicMock(), EventStateChangedData=dict,
+    _mod("homeassistant.core", CALLBACK_TYPE=object, Event=MagicMock(), EventStateChangedData=dict,
          HomeAssistant=object, callback=lambda f: f)
-    _mod("homeassistant.exceptions", ConfigEntryAuthFailed=type("ConfigEntryAuthFailed", (Exception,), {}),
-         ConfigEntryNotReady=type("ConfigEntryNotReady", (Exception,), {}),
-         HomeAssistantError=HomeAssistantError)
+    _mod(
+        "homeassistant.exceptions",
+        ConfigEntryAuthFailed=type("ConfigEntryAuthFailed", (Exception,), {}),
+        ConfigEntryNotReady=type("ConfigEntryNotReady", (Exception,), {}),
+        HomeAssistantError=HomeAssistantError,
+    )
     _mod("homeassistant.helpers.aiohttp_client", async_get_clientsession=MagicMock())
 
     def call_later(hass, delay, cb):

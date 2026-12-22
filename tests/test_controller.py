@@ -78,7 +78,9 @@ def test_echo_protection_ends_after_the_startup_window(make_controller, schedule
 
 # ------------------------------------------------------------------ trigger sensor
 def _trigger(c, old="11:00", new="12:53"):
-    c._on_trigger_changed(event(state(old, "sensor.last_time", None), state(new, "sensor.last_time", None)))
+    c._on_trigger_changed(
+        event(state(old, "sensor.last_time", None), state(new, "sensor.last_time", None))
+    )
 
 
 def test_trigger_uploads_an_unchanged_weight(make_controller, scheduled, pkg):
@@ -103,7 +105,9 @@ def test_trigger_does_nothing_if_the_weight_sensor_reported_itself(make_controll
 def test_trigger_attribute_only_change_and_restart_echo_are_ignored(make_controller, scheduled):
     c = make_controller(states={"sensor.weight": state("80.3")})
     _trigger(c, "12:53", "12:53")
-    c._on_trigger_changed(event(state("unavailable", "sensor.last_time"), state("12:53", "sensor.last_time")))
+    c._on_trigger_changed(
+        event(state("unavailable", "sensor.last_time"), state("12:53", "sensor.last_time"))
+    )
     assert not scheduled
 
 
@@ -111,7 +115,9 @@ def test_trigger_attribute_only_change_and_restart_echo_are_ignored(make_control
     ("weight", "message"),
     [(state("unavailable"), "unavailable"), (state("abc"), "no valid weight"), (None, "missing")],
 )
-def test_trigger_with_unusable_weight_sensor_warns(make_controller, scheduled, caplog, weight, message):
+def test_trigger_with_unusable_weight_sensor_warns(
+    make_controller, scheduled, caplog, weight, message
+):
     c = make_controller(states={"sensor.weight": weight} if weight else {})
     c._start_upload = MagicMock()
     _trigger(c)
@@ -200,7 +206,9 @@ def test_successful_upload_needs_no_retry(make_controller, sleeps, notifications
     assert c._last_uploaded == (85.0, int(WHEN.timestamp()))
 
 
-def test_transient_errors_are_retried_with_growing_delays(make_controller, sleeps, notifications, pkg):
+def test_transient_errors_are_retried_with_growing_delays(
+    make_controller, sleeps, notifications, pkg
+):
     c = make_controller()
     c.client = FakeClient([MiApiError("boom1"), MiApiError("boom2"), MiApiError("boom3")])
     _upload(c)
@@ -216,7 +224,8 @@ def test_exhausted_retries_log_an_error_and_notify(make_controller, sleeps, noti
     assert len(c.client.calls) == 4
     assert "enter this measurement manually" in caplog.text
     assert len(notifications) == 1
-    assert "85.00 kg" in notifications[0]["message"] and "nach 4 Versuchen" in notifications[0]["message"]
+    message = notifications[0]["message"]
+    assert "85.00 kg" in message and "nach 4 Versuchen" in message
     assert notifications[0]["title"].startswith("Mi Fitness Weight Sync: Upload fehlgeschlagen")
 
 
@@ -235,7 +244,9 @@ def test_extras_are_prepared_once_not_per_retry(make_controller, sleeps, caplog)
     assert caplog.text.count("unit 'kcal' is not supported") == 1
 
 
-def test_expired_session_is_refreshed_and_the_upload_repeated(make_controller, sleeps, notifications):
+def test_expired_session_is_refreshed_and_the_upload_repeated(
+    make_controller, sleeps, notifications
+):
     c = make_controller()
     c.client = FakeClient([MiAuthError("expired"), None])
     _upload(c)
@@ -268,7 +279,9 @@ def test_refresh_hitting_a_cloud_error_is_retried(make_controller, sleeps, notif
 
 def test_uploads_run_as_entry_background_tasks(make_controller):
     c = make_controller()
-    c.entry.async_create_background_task = MagicMock(side_effect=lambda hass, coro, name: coro.close())
+    c.entry.async_create_background_task = MagicMock(
+        side_effect=lambda hass, coro, name: coro.close()
+    )
     c._start_upload(80.3, WHEN, 80.3, "kg")
     assert "80.30 kg" in c.entry.async_create_background_task.call_args.kwargs["name"]
 
@@ -301,7 +314,8 @@ def test_manual_sync_uploads_a_valid_weight(make_controller):
 def test_missing_sensor_creates_and_fixes_a_repair_issue(make_controller, issues):
     c = make_controller(states={"sensor.weight": state("80.3")})        # trigger sensor is gone
     c._async_check_sensors()
-    assert "sensor.last_time" in issues["missing_sensors_E1"]["translation_placeholders"]["entities"]
+    placeholders = issues["missing_sensors_E1"]["translation_placeholders"]
+    assert "sensor.last_time" in placeholders["entities"]
     c.states["sensor.last_time"] = state("12:00", "sensor.last_time", None)
     c._async_check_sensors()
     assert not issues and not c._issue_open
@@ -320,7 +334,9 @@ def test_entries_without_unique_id_get_one(pkg):
     entry.unique_id, entry.data = None, {"email": " Me@Example.com "}
     hass.config_entries.async_entry_for_domain_unique_id.return_value = None
     pkg._async_ensure_unique_id(hass, entry)
-    hass.config_entries.async_update_entry.assert_called_once_with(entry, unique_id="me@example.com")
+    hass.config_entries.async_update_entry.assert_called_once_with(
+        entry, unique_id="me@example.com"
+    )
 
 
 def test_existing_or_duplicate_unique_id_is_left_alone(pkg):

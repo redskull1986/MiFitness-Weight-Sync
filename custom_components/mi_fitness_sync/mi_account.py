@@ -8,8 +8,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import json
 import logging
-import json as _json
 import re
 import secrets
 import time
@@ -30,6 +30,7 @@ from .const import (
     USER_AGENT,
 )
 
+_LOGGER = logging.getLogger(__name__)
 
 # every request to the Xiaomi cloud: give up after 30 seconds in total
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
@@ -62,7 +63,7 @@ def _extract_service_token(set_cookie_headers: list[str]) -> str:
 def _load_json_object(body: str) -> dict[str, Any] | None:
     """Parse a (possibly prefixed) JSON body; None if it is not a JSON object."""
     try:
-        obj = _json.loads(strip_json_prefix(body))
+        obj = json.loads(strip_json_prefix(body))
     except ValueError:
         return None
     return obj if isinstance(obj, dict) else None
@@ -95,7 +96,10 @@ def health_host(region: str) -> str:
 
 def friendly_login_error(code: int, desc: str) -> str:
     return {
-        70016: "Incorrect email or password, or too many attempts. Wait a few minutes and try again.",
+        70016: (
+            "Incorrect email or password, or too many attempts. "
+            "Wait a few minutes and try again."
+        ),
         70022: "Login rate-limited by Xiaomi. Wait a few minutes and try again.",
         81003: "Captcha required - try again.",
         87001: "Two-factor/captcha challenge - solve the picture and retry.",
@@ -130,8 +134,6 @@ class MiApiError(Exception):
         super().__init__(message)
         self.code = code
 
-
-_LOGGER = logging.getLogger(__name__)
 
 def _as_int(value: Any, default: int) -> int:
     """int(value), but a missing or non-numeric value yields `default`."""
@@ -400,7 +402,11 @@ class MiFitnessClient:
             desc = auth.get("desc") or auth.get("description") or ""
             captcha_path = str(auth.get("captchaUrl") or "")
             if captcha_path and captcha_path.lower() != "null" and code in (87001, 70016):
-                url = captcha_path if captcha_path.startswith("http") else f"{ACCOUNT_HOST}{captcha_path}"
+                url = (
+                    captcha_path
+                    if captcha_path.startswith("http")
+                    else f"{ACCOUNT_HOST}{captcha_path}"
+                )
                 raise MiAuthError(friendly_login_error(code, desc), code=code, captcha_url=url)
             raise MiAuthError(friendly_login_error(code, desc), code=code)
 
@@ -622,9 +628,8 @@ class MiFitnessClient:
             raise MiAuthError("verifyEmail returned non-JSON")
         vcode = _as_int(obj.get("code"), -1)
         if vcode != 0:
-            raise MiAuthError(
-                f"Verification failed (code {vcode}): {obj.get('desc') or obj.get('description') or ''}"
-            )
+            detail = obj.get("desc") or obj.get("description") or ""
+            raise MiAuthError(f"Verification failed (code {vcode}): {detail}")
 
         # Identity redirects after successful verification
         location = str(obj.get("location") or "")
@@ -692,7 +697,9 @@ class MiFitnessClient:
             except MiAuthError:
                 raise
             except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("Trusted-session login failed, falling back to a password login: %s", err)
+                _LOGGER.debug(
+                    "Trusted-session login failed, falling back to a password login: %s", err
+                )
 
         # 2) fall back to a plain password login on the now-trusted session
         try:
@@ -818,7 +825,7 @@ class MiFitnessClient:
 
     async def _encrypted_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         host = health_host(self.creds.get("region", "sg"))
-        plaintext = _json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+        plaintext = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
         form, signed_nonce = self._build_encrypted_form(path, plaintext)
         url = f"https://{host}{path}"
         identity = (
@@ -866,7 +873,7 @@ class MiFitnessClient:
             raw = base64.b64decode(body.strip())
             for fn in (rc4_skip, rc4_plain):
                 try:
-                    obj = _json.loads(fn(sn_key, raw).decode("utf-8", "replace"))
+                    obj = json.loads(fn(sn_key, raw).decode("utf-8", "replace"))
                     break
                 except ValueError:
                     obj = None
@@ -874,7 +881,7 @@ class MiFitnessClient:
             pass
         if obj is None:
             try:
-                obj = _json.loads(body)
+                obj = json.loads(body)
                 _LOGGER.debug(
                     "Mi response was not RC4-encrypted (body starts with): %s", body[:200]
                 )
@@ -932,7 +939,7 @@ class MiFitnessClient:
         }
         for key, val in (extras or {}).items():
             value_obj[key] = val
-        value = _json.dumps(value_obj, separators=(",", ":"))
+        value = json.dumps(value_obj, separators=(",", ":"))
         payload = {
             "phone_id": self.creds.get("deviceId") or UPLOAD_SID,
             "data_list": [

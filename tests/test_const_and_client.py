@@ -152,7 +152,8 @@ class _Session:
 
 
 def test_post_form_stores_cookies_like_get():
-    session = _Session(_Resp("body", headers={"Set-Cookie": ["passToken=abc; Domain=.xiaomi.com", "ick=1"]}))
+    cookies = ["passToken=abc; Domain=.xiaomi.com", "ick=1"]
+    session = _Session(_Resp("body", headers={"Set-Cookie": cookies}))
     c = m.MiFitnessClient(session, {})
     status, body, setc = asyncio.run(c._post_form("https://account.xiaomi.com/x", {"a": "b"}))
     assert (status, body) == (200, "body")

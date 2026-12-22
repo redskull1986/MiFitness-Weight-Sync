@@ -7,12 +7,10 @@ import time
 from datetime import datetime, timedelta
 from typing import Any
 
-from homeassistant.const import Platform
-
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_EMAIL, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.const import CONF_EMAIL, STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
+from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
@@ -20,19 +18,18 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.util import dt as dt_util
-
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
 )
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_EXTRA_ENTITIES,
-    CONF_WEIGHT_ENTITY,
     CONF_TRIGGER_ENTITY,
+    CONF_WEIGHT_ENTITY,
     CONF_WEIGHT_UNIT,
     DOMAIN,
     EXTRA_METRICS,
@@ -91,11 +88,11 @@ class WeightSyncController:
         self.client = MiFitnessClient(
             async_get_clientsession(hass), entry.data["credentials"]
         )
-        self._unsub = None
+        self._unsub: CALLBACK_TYPE | None = None
         # optional trigger sensor (a change = new measurement, even with an
         # unchanged weight)
-        self._trigger_unsub = None
-        self._trigger_cancels: set = set()
+        self._trigger_unsub: CALLBACK_TYPE | None = None
+        self._trigger_cancels: set[CALLBACK_TYPE] = set()
         self._last_weight_change: float | None = None
         self._issue_open = False
         # uploads run strictly one after another; a running request is never
@@ -103,7 +100,7 @@ class WeightSyncController:
         self._upload_lock = asyncio.Lock()
         self._last_uploaded: tuple[float, int] | None = None
         self._upload_count = 0
-        self._debounce_cancel = None
+        self._debounce_cancel: CALLBACK_TYPE | None = None
         self._setup_time: datetime = dt_util.utcnow()
         self._baseline: tuple[float, datetime] | None = None
         # last weight the sensor reported, persisted so it survives a restart

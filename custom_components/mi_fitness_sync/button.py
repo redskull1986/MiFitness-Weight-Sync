@@ -5,12 +5,16 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from . import MiFitnessConfigEntry
+from . import MiFitnessConfigEntry, WeightSyncController
 from .const import DOMAIN
 
+
 async def async_setup_entry(
-    hass: HomeAssistant, entry: MiFitnessConfigEntry, async_add_entities
+    hass: HomeAssistant,
+    entry: MiFitnessConfigEntry,
+    async_add_entities: AddEntitiesCallback,
 ) -> None:
     controller = entry.runtime_data
     async_add_entities([MiFitnessSyncButton(entry, controller)])
@@ -22,7 +26,7 @@ class MiFitnessSyncButton(ButtonEntity):
     _attr_has_entity_name = True
     _attr_translation_key = "sync_now"
 
-    def __init__(self, entry: ConfigEntry, controller) -> None:
+    def __init__(self, entry: ConfigEntry, controller: WeightSyncController) -> None:
         self._entry = entry
         self._controller = controller
         self._attr_unique_id = f"{entry.entry_id}_sync_button"
