@@ -42,9 +42,10 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.BUTTON]
 
-# after a (re)start the weight sensor often comes back with a fresh last_changed
-# (restored/reconnected state); within this window such a value is not a new
-# measurement if it equals the last uploaded weight
+# after a (re)start the weight sensor often comes back from unavailable/unknown
+# with a fresh last_changed (restored/reconnected state); within this window such
+# a value is not a new measurement if it equals the last known weight (or if no
+# earlier weight is known at all)
 RESTART_GRACE = timedelta(minutes=10)
 STORAGE_VERSION = 1
 
@@ -62,6 +63,8 @@ class UploadLostError(Exception):
 
 
 def _store_key(entry: ConfigEntry) -> str:
+    # holds the last weight the sensor reported; the name "last_upload" is kept
+    # so that data stored by earlier versions is still found
     return f"{DOMAIN}.{entry.entry_id}.last_upload"
 
 type MiFitnessConfigEntry = ConfigEntry[WeightSyncController]
@@ -147,7 +150,7 @@ class WeightSyncController:
         # baseline: the state present at (re)start must not be re-synced
         self._setup_time = dt_util.utcnow()
         baseline = self.hass.states.get(entity)
-        self._baseline: tuple[float, datetime] | None = None
+        self._baseline = None
         if baseline is not None and baseline.state not in (
             STATE_UNAVAILABLE,
             STATE_UNKNOWN,
@@ -716,8 +719,6 @@ class WeightSyncController:
                 # rate limit / 5xx / network: tokens are fine, do NOT
                 # re-authenticate; the caller retries
                 return err
-            except asyncio.CancelledError:
-                raise
             except Exception as err:  # noqa: BLE001
                 _LOGGER.exception("Unexpected error uploading weight to Mi Fitness")
                 raise UploadLostError(f"unexpected error: {err!r}") from err
@@ -729,7 +730,9 @@ class WeightSyncController:
             if _LOGGER.isEnabledFor(logging.DEBUG):
                 weight_info = "n/a"
                 if raw_weight is not None:
-                    weight_info = f"{raw_weight}{raw_unit or ''} -> {kg} kg (auto)"
+                    override = self.entry.data.get(CONF_WEIGHT_UNIT)
+                    unit_mode = "fixed unit" if override and override != "auto" else "auto"
+                    weight_info = f"{raw_weight}{raw_unit or ''} -> {kg} kg ({unit_mode})"
                 _LOGGER.debug(
                     "Mi upload details: time=%s, weight=%s, extras: %s",
                     local_when.isoformat(),

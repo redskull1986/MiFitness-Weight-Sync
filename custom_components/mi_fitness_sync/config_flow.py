@@ -399,14 +399,12 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
 
     async def async_step_sensor(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        errors: dict[str, str] = {}
         if user_input is not None:
             self._weight_entity = user_input[CONF_WEIGHT_ENTITY]
             return await self.async_step_metrics()
         return self.async_show_form(
             step_id="sensor",
             data_schema=vol.Schema(_entity_schema()),
-            errors=errors,
         )
 
     async def async_step_metrics(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -436,7 +434,7 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class MiFitnessSyncOptionsFlow(config_entries.OptionsFlow):
-    """Change the mirrored weight sensor."""
+    """Change the weight sensor, units, trigger sensor and optional body values."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:

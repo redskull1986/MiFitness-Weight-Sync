@@ -35,6 +35,17 @@ def strip_json_prefix(body: str) -> str:
     return body.removeprefix("&&&START&&&").strip()
 
 
+def _extract_service_token(set_cookie_headers: list[str]) -> str:
+    """Value of the serviceToken cookie in Set-Cookie headers ('' if absent)."""
+    token = ""
+    for header in set_cookie_headers:
+        name, _, value = header.split(";", 1)[0].partition("=")
+        name = name.strip()
+        if (name == "serviceToken" or name.endswith("_serviceToken")) and value.strip():
+            token = value.strip().strip('"')
+    return token
+
+
 def _load_json_object(body: str) -> dict[str, Any] | None:
     """Parse a (possibly prefixed) JSON body; None if it is not a JSON object."""
     try:
@@ -45,6 +56,11 @@ def _load_json_object(body: str) -> dict[str, Any] | None:
 
 
 def hash_password(password: str) -> str:
+    """Xiaomi's passport login expects the upper-case MD5 hex digest of the password.
+
+    MD5 is dictated by the server API (the hash is only a request field, sent over
+    TLS); it is not used to protect anything locally.
+    """
     return hashlib.md5(password.encode()).hexdigest().upper()
 
 
@@ -124,7 +140,12 @@ AUTH_BUSINESS_CODES = (401, 403)
 
 # ---------------------------------------------------------------- RC4/RC4 signing
 def _rc4(key: bytes, data: bytes, skip: int) -> bytes:
-    """RC4; the first `skip` keystream bytes are discarded."""
+    """RC4; the first `skip` keystream bytes are discarded.
+
+    RC4 is not a choice but part of Xiaomi's fitness-cloud protocol (request and
+    response bodies are RC4-encrypted with the signed nonce as key); it gives no
+    security of its own, the transport is protected by TLS.
+    """
     s = list(range(256))
     j = 0
     for i in range(256):
@@ -395,7 +416,7 @@ class MiFitnessClient:
         location = auth.get("location")
         if not location:
             raise MiAuthError("Login succeeded but no location URL was returned")
-        if location and not location.startswith("http"):
+        if not location.startswith("http"):
             location = f"{ACCOUNT_HOST}{location}"
         user_id = str(auth.get("userId") or "")
         ssecurity = str(auth.get("ssecurity") or "")
@@ -469,11 +490,7 @@ class MiFitnessClient:
                 "STS follow: host=%s -> %s, cookies=%s", urlparse(current).hostname,
                 status, [c.split(";", 1)[0].split("=")[0] for c in setc],
             )
-            for c in setc:
-                cname, _, cvalue = c.split(";", 1)[0].partition("=")
-                cname = cname.strip()
-                if (cname == "serviceToken" or cname.endswith("_serviceToken")) and cvalue.strip():
-                    service_token = cvalue.strip().strip('"')
+            service_token = _extract_service_token(setc) or service_token
             qs = parse_qs(urlparse(current).query)
             if qs.get("p_ur"):
                 region = qs["p_ur"][0]
@@ -534,8 +551,8 @@ class MiFitnessClient:
             return
         try:
             await self._get(notification)
-        except Exception:
-            pass
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Verification warm-up (notification page) failed, ignored: %s", err)
         context = self._parse_context(notification)
         if context:
             try:
@@ -543,12 +560,12 @@ class MiFitnessClient:
                     f"{ACCOUNT_HOST}/identity/list?sid={SID}&supportedMask=0"
                     f"&_locale=en_US&context={context}"
                 )
-            except Exception:
-                pass
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Verification warm-up (identity list) failed, ignored: %s", err)
         try:
             await self._get(f"{ACCOUNT_HOST}/identity/auth/verifyEmail?_flag=8&_json=true")
-        except Exception:
-            pass
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Verification warm-up (verifyEmail page) failed, ignored: %s", err)
         self._verify_page_url = notification.replace(
             "/identity/authStart", "/identity/verifyEmail"
         ).replace("/fe/service/identity/authStart", "/fe/service/identity/verifyEmail")
@@ -609,8 +626,8 @@ class MiFitnessClient:
                 location = f"{ACCOUNT_HOST}{location}"
             try:
                 await self._follow_collect_service_token(location)
-            except Exception:
-                pass
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Following the verification redirect failed, ignored: %s", err)
         else:
             context = self._parse_context(notification)
             if context:
@@ -619,8 +636,8 @@ class MiFitnessClient:
                         f"{ACCOUNT_HOST}/identity/list?sid={SID}&supportedMask=0"
                         f"&_locale=en_US&context={context}"
                     )
-                except Exception:
-                    pass
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("Identity list after verification failed, ignored: %s", err)
 
         # Capture step1Token + fresh triplet for device trust binding
         step1_token = ""
@@ -667,8 +684,8 @@ class MiFitnessClient:
                     return
             except MiAuthError:
                 raise
-            except Exception:
-                pass
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Trusted-session login failed, falling back to a password login: %s", err)
 
         # 2) fall back to a plain password login on the now-trusted session
         try:
@@ -727,11 +744,7 @@ class MiFitnessClient:
             raise MiAuthError("Session refresh missing ssecurity")
 
         # serviceToken may arrive directly on the serviceLogin response
-        service_token = ""
-        for c in setc:
-            first = c.split(";", 1)[0]
-            if "serviceToken=" in first and first.split("=", 1)[1].strip():
-                service_token = first.split("=", 1)[1].strip().strip('"')
+        service_token = _extract_service_token(setc)
 
         region = ""
         if location:
@@ -848,7 +861,7 @@ class MiFitnessClient:
                 try:
                     obj = _json.loads(fn(sn_key, raw).decode("utf-8", "replace"))
                     break
-                except (ValueError, UnicodeDecodeError):
+                except ValueError:
                     obj = None
         except ValueError:
             pass
@@ -898,7 +911,7 @@ class MiFitnessClient:
         tz_units: int,
         zone_offset: int,
         extras: dict[str, float] | None = None,
-    ) -> bool:
+    ) -> None:
         """Upload one weight measurement, mirroring the app's Health Connect sync.
 
         `extras` may contain optional body-composition values using the Mi
@@ -914,7 +927,7 @@ class MiFitnessClient:
             value_obj[key] = val
         value = _json.dumps(value_obj, separators=(",", ":"))
         payload = {
-            "phone_id": self.creds.get("deviceId") or "xiaomiwear_app_manually",
+            "phone_id": self.creds.get("deviceId") or UPLOAD_SID,
             "data_list": [
                 {
                     "sid": UPLOAD_SID,
@@ -927,4 +940,3 @@ class MiFitnessClient:
             ],
         }
         await self._encrypted_post("/app/v1/data/up_fitness_data", payload)
-        return True
