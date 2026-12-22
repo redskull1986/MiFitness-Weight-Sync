@@ -40,6 +40,9 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
   Fehler mit Gewicht und Zeit, und in Home Assistant erscheint eine
   Benachrichtigung, damit du die Messung selbst in der Mi-Fitness-App
   nachtragen kannst.
+- **Hinweis bei fehlenden Sensoren:** Existiert einer der gewählten Sensoren nicht
+  mehr (umbenannt, gelöscht, deaktiviert), erscheint unter *Einstellungen →
+  Reparaturen* ein Hinweis mit den betroffenen Entitäten.
 - **„Jetzt synchronisieren“-Button:** Synchronisiert den letzten Wert sofort,
   ohne Debounce.
 - **Kein Fehl-Sync beim Neustart:** Werte, die vor dem HA-Start zuletzt geändert
@@ -189,6 +192,9 @@ fat, bone mass) are uploaded as well.
   logged. If the last attempt fails as well, an error with weight and time is
   written to the log and a notification appears in Home Assistant, so you can
   enter the measurement manually in the Mi Fitness app.
+- **Notice for missing sensors:** If one of the selected sensors no longer exists
+  (renamed, deleted, disabled), a notice listing the affected entities appears
+  under *Settings → Repairs*.
 - **"Sync now" button:** Syncs the latest value immediately, without debounce.
 - **No false sync on restart:** Values that were last changed before Home
   Assistant started are not uploaded again. If the sensor comes back from

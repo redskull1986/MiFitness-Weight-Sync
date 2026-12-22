@@ -18,6 +18,7 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
 )
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
@@ -25,6 +26,7 @@ from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
 )
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
 from .const import (
@@ -66,6 +68,10 @@ class UploadLostError(Exception):
     """A measurement cannot be uploaded and retrying would not help."""
 
 
+def _missing_sensors_issue_id(entry: ConfigEntry) -> str:
+    return f"missing_sensors_{entry.entry_id}"
+
+
 def _store_key(entry: ConfigEntry) -> str:
     # holds the last weight the sensor reported; the name "last_upload" is kept
     # so that data stored by earlier versions is still found
@@ -88,6 +94,7 @@ class WeightSyncController:
         self._trigger_unsub = None
         self._trigger_cancels: set = set()
         self._last_weight_change: float | None = None
+        self._issue_open = False
         # uploads run strictly one after another; a running request is never
         # cancelled (the server may already have processed it)
         self._upload_lock = asyncio.Lock()
@@ -176,6 +183,33 @@ class WeightSyncController:
                 self.hass, [trigger], self._on_trigger_changed
             )
         self.entry.async_on_unload(self._stop_listening)
+        # sensors of other integrations may load after this one: check once
+        # Home Assistant has fully started
+        self.entry.async_on_unload(async_at_started(self.hass, self._async_check_sensors))
+
+    @callback
+    def _async_check_sensors(self, _hass: HomeAssistant | None = None) -> None:
+        """Show a repair issue while a configured sensor does not exist."""
+        entity_ids = [self.entry.data[CONF_WEIGHT_ENTITY]]
+        if trigger := self.entry.data.get(CONF_TRIGGER_ENTITY):
+            entity_ids.append(trigger)
+        entity_ids.extend(self._extra_entities.values())
+        missing = [e for e in entity_ids if self.hass.states.get(e) is None]
+        issue_id = _missing_sensors_issue_id(self.entry)
+        if missing:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="missing_sensors",
+                translation_placeholders={"entities": ", ".join(missing)},
+            )
+            self._issue_open = True
+        elif self._issue_open:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            self._issue_open = False
 
     @callback
     def _stop_listening(self) -> None:
@@ -194,6 +228,8 @@ class WeightSyncController:
 
     @callback
     def _on_state_changed(self, event: Event[EventStateChangedData]) -> None:
+        if self._issue_open:
+            self._async_check_sensors()
         new_state = event.data.get("new_state")
         old_state = event.data.get("old_state")
         if new_state is None or new_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
@@ -803,6 +839,7 @@ async def _async_update_listener(hass: HomeAssistant, entry: MiFitnessConfigEntr
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Delete the persisted last-upload data together with the entry."""
     await Store(hass, STORAGE_VERSION, _store_key(entry)).async_remove()
+    ir.async_delete_issue(hass, DOMAIN, _missing_sensors_issue_id(entry))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: MiFitnessConfigEntry) -> bool:
@@ -810,4 +847,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: MiFitnessConfigEntry) -
     if unload_ok:
         controller = entry.runtime_data
         controller._stop_listening()
+        ir.async_delete_issue(hass, DOMAIN, _missing_sensors_issue_id(entry))
     return unload_ok

@@ -136,5 +136,11 @@
     "sync_sensor_no_unit": {
       "message": "The weight sensor {entity} has no unit of measurement. Give the sensor a unit or select a fixed weight unit in the integration options."
     }
+  },
+  "issues": {
+    "missing_sensors": {
+      "title": "Configured sensors not found",
+      "description": "These sensors chosen for Mi Fitness Weight Sync do not exist in Home Assistant (renamed, deleted or disabled): {entities}. Measurements are not synced correctly until you choose the right sensors in the options of the integration."
+    }
   }
 }

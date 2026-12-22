@@ -21,7 +21,6 @@ class MiFitnessSyncButton(ButtonEntity):
 
     _attr_has_entity_name = True
     _attr_translation_key = "sync_now"
-    _attr_icon = "mdi:cloud-upload"
 
     def __init__(self, entry: ConfigEntry, controller) -> None:
         self._entry = entry
