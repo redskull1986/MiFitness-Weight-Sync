@@ -101,7 +101,9 @@ der HA-Installation kopieren und Home Assistant neu starten.
    Deutschland die Region `de`).
 3. Captcha und den per E-Mail zugesandten Bestätigungscode eingeben.
    (Wird das Code-Feld leer abgeschickt, wird ein neuer Code angefordert.)
-4. Den Gewichtssensor auswählen und optional die zusätzlichen Metrik-Sensoren.
+4. Den Gewichtssensor auswählen, optional eine feste Gewichtseinheit und einen
+   Auslöser-Sensor (siehe oben) und danach optional die zusätzlichen
+   Metrik-Sensoren. Alles lässt sich später in den Optionen ändern.
 
 Die Werte erscheinen anschließend in der Mi-Fitness-App wie manuell eingetragene
 Messungen.
@@ -236,7 +238,9 @@ Assistant.
    Germany use the region `de`).
 3. Enter the captcha and the confirmation code sent by email.
    (If the code field is submitted empty, a new code is requested.)
-4. Select the weight sensor and, optionally, the additional metric sensors.
+4. Select the weight sensor, optionally a fixed weight unit and a trigger sensor
+   (see above) and then, optionally, the additional metric sensors. All of this
+   can be changed later in the options.
 
 The values then appear in the Mi Fitness app like manually entered
 measurements.

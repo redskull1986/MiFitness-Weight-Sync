@@ -49,12 +49,17 @@
         "description": "Bei jeder Änderung dieses Sensors wird das Gewicht zu Mi Fitness hochgeladen.",
         "data": {
           "weight_entity": "Gewichtssensor",
+          "weight_unit": "Gewichtseinheit (auto = vom Sensor übernehmen)",
+          "trigger_entity": "Auslöser-Sensor (optional)",
           "fat": "Körperfett-Sensor",
           "muscle": "Muskelmasse-Sensor",
           "water": "Körperwasser-Sensor",
           "protein": "Protein-Sensor",
           "visceral_fat": "Viszerales Fett",
           "bone": "Knochenmasse-Sensor"
+        },
+        "data_description": {
+          "trigger_entity": "Optional. Ein Sensor, der sich bei jeder neuen Messung ändert (z. B. „Letzte Messzeit“). Damit wird auch ein Gewicht, das dem vorherigen entspricht, als neue Messung synchronisiert. Leer lassen, wenn nicht benötigt."
         }
       },
       "reauth_confirm": {

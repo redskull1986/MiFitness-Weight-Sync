@@ -107,6 +107,8 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         self._captcha_url: str | None = None
         self._pending_login: dict[str, Any] = {}
         self._weight_entity: str = ""
+        self._weight_unit: str = "auto"
+        self._trigger_entity: str = ""
         self._last_error: str = ""
         self._reauth_entry: config_entries.ConfigEntry | None = None
 
@@ -401,11 +403,15 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_sensor(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             self._weight_entity = user_input[CONF_WEIGHT_ENTITY]
+            self._weight_unit = user_input.get(CONF_WEIGHT_UNIT) or "auto"
+            self._trigger_entity = user_input.get(CONF_TRIGGER_ENTITY) or ""
             return await self.async_step_metrics()
-        return self.async_show_form(
-            step_id="sensor",
-            data_schema=vol.Schema(_entity_schema()),
-        )
+        schema = {
+            **_entity_schema(),
+            **_weight_unit_schema(),
+            **_trigger_schema(),
+        }
+        return self.async_show_form(step_id="sensor", data_schema=vol.Schema(schema))
 
     async def async_step_metrics(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Optional body-composition sensors; all fields may be left empty."""
@@ -418,8 +424,11 @@ class MiFitnessSyncFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             CONF_EMAIL: self._form[CONF_EMAIL],
             CONF_REGION: resolve_region(self._form[CONF_REGION]),
             CONF_WEIGHT_ENTITY: self._weight_entity,
+            CONF_WEIGHT_UNIT: self._weight_unit,
             "credentials": self._creds,
         }
+        if self._trigger_entity:
+            data[CONF_TRIGGER_ENTITY] = self._trigger_entity
         extras = {k: v for k, v in user_input.items() if v}
         if extras:
             data[CONF_EXTRA_ENTITIES] = extras
