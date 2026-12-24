@@ -57,7 +57,7 @@ Protein, viszerales Fett, Knochenmasse) mit übertragen.
 
 ## Anforderungen
 
-- Home Assistant **2024.11.0 oder neuer**
+- Home Assistant **2025.3.0 oder neuer**
 - Ein HACS-fähiges Setup für die Installation (siehe unten)
 
 ## Einheiten
@@ -225,7 +225,7 @@ fat, bone mass) are uploaded as well.
 
 ## Requirements
 
-- Home Assistant **2024.11.0 or newer**
+- Home Assistant **2025.3.0 or newer**
 - A HACS-capable setup for installation (see below)
 
 ## Units
